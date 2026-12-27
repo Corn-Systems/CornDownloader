@@ -41,7 +41,7 @@ Direct downloads write to a `.part` file and resume with an HTTP `Range` request
 Up to **3 downloads** run at once. winget calls and installer launches are serialised (winget holds an install lock; MSI packages share the Windows Installer mutex), so you get throughput without "another install is in progress" failures or three UAC prompts at once.
 
 ### ✗ Cancel at Any Time
-In-flight processes are killed, queued apps are skipped, partial downloads are kept for resume. The summary still reports what succeeded.
+In-flight processes are stopped, queued apps are skipped, partial downloads are kept for resume. A direct installer that is already running as admin may have to finish or be closed by hand; its real result is reported. The summary still reports what succeeded.
 
 ### 🔁 Force Reinstall
 Right-click an installed tile → **Force Reinstall / Repair** re-queues it with `--force` (orange border). The same menu copies the winget id or a ready-to-paste `winget install` command.
@@ -105,7 +105,7 @@ CornDownloader.exe --pack my-setup.corn            (GUI, pack pre-selected)
 | `--check-update` | Print whether a newer release exists and exit |
 | `--version` / `--help` | Print and exit |
 
-Exit codes: `0` all succeeded · `1` one or more failed · `2` bad arguments · `3` already running · `4` nothing to install.
+Exit codes: `0` all succeeded · `1` one or more failed or cancelled · `2` bad arguments · `3` already running · `4` nothing to install.
 
 PowerShell example:
 

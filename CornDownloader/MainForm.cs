@@ -864,7 +864,7 @@ namespace CornDownloader
             };
             _dpi.Add(() =>
             {
-                sideHeader.Font     = Theme.Font(Theme.MonoFont, 6.5f, FontStyle.Bold);
+                sideHeader.Font     = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
                 sideHeader.Location = new Point(Dpi.S(12), Dpi.S(12));
             });
             _sidebar.Controls.Add(sideHeader);
@@ -936,8 +936,8 @@ namespace CornDownloader
                 recBtn.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
                 exportBtn.Location = new Point(Dpi.S(8), y + Dpi.S(82));
                 importBtn.Location = new Point(Dpi.S(106), y + Dpi.S(82));
-                _scanStatusLabel.Font = Theme.Font(Theme.MonoFont, 6.5f);
-                _scanStatusLabel.SetBounds(Dpi.S(8), y + Dpi.S(116), Dpi.S(194), Dpi.S(36));
+                _scanStatusLabel.Font = Theme.Font(Theme.MonoFont, 7f);
+                _scanStatusLabel.SetBounds(Dpi.S(8), y + Dpi.S(116), Dpi.S(194), Dpi.S(48));
             });
 
             _sidebar.Controls.AddRange(new Control[] { selAll, deselAll, recBtn, exportBtn, importBtn, _scanStatusLabel });
@@ -960,7 +960,7 @@ namespace CornDownloader
             _dpi.Add(() =>
             {
                 btn.Size = new Size(Dpi.S(width), Dpi.S(height));
-                btn.Font = Theme.Font(Theme.MonoFont, 6.5f, FontStyle.Bold);
+                btn.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
             });
             return btn;
         }
@@ -968,13 +968,7 @@ namespace CornDownloader
         private Button CreateSidebarBtn(string category)
         {
             string emoji   = category == "All" ? "✦" : CategoryEmoji(category);
-            string display = category switch
-            {
-                "Media & Entertainment"    => "MEDIA & ENTERTAIN.",
-                "Utilities & System Tools" => "UTILITIES & SYS.",
-                "Security & Privacy"       => "SECURITY & PRIV.",
-                _                          => category.ToUpperInvariant()
-            };
+            string display = CategoryLabel(category);
 
             int total = category == "All" ? AppCatalog.All.Count : AppCatalog.All.Count(a => a.Category == category);
 
@@ -1005,14 +999,14 @@ namespace CornDownloader
                 UseMnemonic = false
             };
             btn.Controls.Add(badge);
-            // Wide enough for "12/34" once a category has a selection.
+            // Wide enough for "260/260" once a category has a selection.
             void PositionBadge() => badge.Location = new Point(btn.Width - badge.Width - Dpi.S(4), (btn.Height - badge.Height) / 2);
             _dpi.Add(() =>
             {
                 btn.Font     = Theme.Font(Theme.MonoFont, 7f, _activeCategory == category ? FontStyle.Bold : FontStyle.Regular);
                 btn.Padding  = new Padding(0, 0, Dpi.S(44), 0);
-                badge.Font   = Theme.Font(Theme.MonoFont, 6f, FontStyle.Bold);
-                badge.Size   = new Size(Dpi.S(40), Dpi.S(14));
+                badge.Font   = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
+                badge.Size   = new Size(Dpi.S(50), Dpi.S(16));
                 PositionBadge();
             });
             btn.SizeChanged   += (s, e) => PositionBadge();
@@ -1227,7 +1221,7 @@ namespace CornDownloader
         {
             if (c is Label)
             {
-                c.Font   = Theme.Font(Theme.MonoFont, 6.5f, FontStyle.Bold);
+                c.Font   = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
                 c.Margin = new Padding(0, Dpi.S(7), Dpi.S(8), 0);
                 return;
             }
@@ -1427,6 +1421,15 @@ namespace CornDownloader
         private bool IsInstalled(AppEntry a) => _installedCache.TryGetValue(a, out bool v) && v;
         private bool HasUpdate(AppEntry a)   => _upgradeCache.TryGetValue(a, out bool v) && v;
 
+        // Short upper-case name for the sidebar and tile badges, where the full one doesn't fit.
+        internal static string CategoryLabel(string cat) => cat switch
+        {
+            "Media & Entertainment"    => "MEDIA & ENTERTAIN.",
+            "Utilities & System Tools" => "UTILITIES & SYS.",
+            "Security & Privacy"       => "SECURITY & PRIV.",
+            _                          => cat.ToUpperInvariant()
+        };
+
         internal static string CategoryEmoji(string cat) => cat switch
         {
             "Browsers"                 => "🌐",
@@ -1578,9 +1581,9 @@ namespace CornDownloader
             _cancelBtn.FlatAppearance.BorderSize = 0;
             _cancelBtn.Click += (s, e) =>
             {
-                _cts?.Cancel();
                 _cancelBtn.Enabled = false;   // one click is enough; re-enabled by SetInstallingUi
                 _statusLabel.Text  = "⏳ Cancelling — waiting for the running installer to stop...";
+                _cts?.Cancel();               // last: it may report that the installer can't be stopped
             };
 
             _logToggle = new Button
@@ -1652,9 +1655,9 @@ namespace CornDownloader
                 _logPanel.Padding = new Padding(0, Dpi.S(28), 0, 0);
                 _logPanel.Height  = Dpi.S(160);
                 _logClose.Size    = new Size(Dpi.S(75), Dpi.S(22));
-                _logClose.Font    = Theme.Font(Theme.MonoFont, 6.5f, FontStyle.Bold);
+                _logClose.Font    = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
                 logOpenFolder.SetBounds(Dpi.S(8), Dpi.S(4), Dpi.S(100), Dpi.S(22));
-                logOpenFolder.Font = Theme.Font(Theme.MonoFont, 6.5f, FontStyle.Bold);
+                logOpenFolder.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
             });
             logOpenFolder.FlatAppearance.BorderSize = 0;
             logOpenFolder.Click += (s, e) =>

@@ -207,11 +207,20 @@ namespace CornDownloader
             var result = new InstallResult { App = app, Status = InstallStatus.Installing };
             onProgress?.Invoke($"Upgrading {app.Name}...");
 
+            // --include-unknown must match the scan: without it winget refuses to upgrade an app
+            // whose installed version it can't read, and exits with "update not applicable".
             var r = await WingetRunner.RunAsync(
-                $"upgrade --id {app.WingetId} --exact --silent --accept-source-agreements --accept-package-agreements{ScopeArg}",
+                $"upgrade --id {app.WingetId} --exact --include-unknown --silent --accept-source-agreements --accept-package-agreements{ScopeArg}",
                 Timeout.InfiniteTimeSpan, onProgress, ct);
 
-            return Finish(result, r, $"{app.Name} upgraded successfully.");
+            Finish(result, r, $"{app.Name} upgraded successfully.");
+            if (r.ExitCode == ExitCodes.WingetUpdateNotApplicable)
+            {
+                // Fine for an install (already current), but here nothing was upgraded.
+                result.Status  = InstallStatus.Skipped;
+                result.Message = "winget found no applicable update.";
+            }
+            return result;
         }
 
         public async Task<InstallResult> UninstallAsync(AppEntry app, Action<string> onProgress, CancellationToken ct = default)
@@ -347,16 +356,20 @@ namespace CornDownloader
                 onProgress?.Invoke($"Download complete. Launching installer for {app.Name}...");
                 result.Status = InstallStatus.Installing;
 
-                int exitCode = await RunInstallerAsync(app, destPath, ct);
+                int exitCode = await RunInstallerAsync(app, destPath, onProgress, ct);
 
-                if (ct.IsCancellationRequested) { result.Status = InstallStatus.Skipped; result.Message = "Cancelled."; return result; }
-
+                // Exit code first: an elevated installer can outlive Cancel and still finish.
                 if (ExitCodes.IsInstallerSuccess(exitCode))
                 {
                     installed = true;
                     result.Status  = InstallStatus.Success;
                     result.RebootRequired = ExitCodes.NeedsReboot(exitCode);
                     result.Message = result.RebootRequired ? "Installed — restart required." : "Installer ran successfully.";
+                }
+                else if (ct.IsCancellationRequested)
+                {
+                    result.Status  = InstallStatus.Skipped;
+                    result.Message = "Cancelled.";
                 }
                 else
                 {
@@ -506,7 +519,7 @@ namespace CornDownloader
             return Convert.ToHexString(hash);
         }
 
-        private static async Task<int> RunInstallerAsync(AppEntry app, string destPath, CancellationToken ct)
+        private static async Task<int> RunInstallerAsync(AppEntry app, string destPath, Action<string> onProgress, CancellationToken ct)
         {
             const string defaultExeSilentArgs = "/S /silent /quiet /passive /norestart";
             string ext  = Path.GetExtension(destPath).ToLowerInvariant();
@@ -525,7 +538,16 @@ namespace CornDownloader
                 SessionLog.Write($"[INSTALLER] > \"{psi.FileName}\" {psi.Arguments}");
                 using var proc = Process.Start(psi)
                     ?? throw new InvalidOperationException("Process.Start returned null — the installer could not be launched.");
-                using var reg = ct.Register(() => { try { if (!proc.HasExited) proc.Kill(true); } catch (Exception ex) { SessionLog.Write("INSTALLER-KILL", ex); } });
+                using var reg = ct.Register(() =>
+                {
+                    try { if (!proc.HasExited) proc.Kill(true); }
+                    catch (Exception ex)
+                    {
+                        // The installer is elevated and this app isn't, so Windows can refuse the kill.
+                        SessionLog.Write("INSTALLER-KILL", ex);
+                        onProgress?.Invoke($"Can't stop the {app.Name} installer (it runs as admin) — close it yourself or let it finish.");
+                    }
+                });
                 await proc.WaitForExitAsync(CancellationToken.None);
                 SessionLog.Write($"[INSTALLER] < {ExitCodes.Describe(proc.ExitCode)}");
                 return proc.ExitCode;

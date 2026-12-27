@@ -94,7 +94,7 @@ namespace CornDownloader
             "  --version            Print the version and exit",
             "  --help               This text",
             "",
-            "  Exit codes: 0 all succeeded · 1 one or more failed · 2 bad arguments · 3 already running · 4 nothing to install",
+            "  Exit codes: 0 all succeeded · 1 one or more failed or cancelled · 2 bad arguments · 3 already running · 4 nothing to install",
         });
     }
 
@@ -172,7 +172,8 @@ namespace CornDownloader
 
             Out($"done — {ok} succeeded, {fail} failed, {skip} skipped{(reboot ? " — RESTART REQUIRED" : "")}");
             Out($"log: {SessionLog.CurrentFile}");
-            return fail == 0 ? ExitOk : ExitSomeFailed;
+            bool cancelled = cts.IsCancellationRequested && skip > 0;   // Ctrl+C before everything ran
+            return fail == 0 && !cancelled ? ExitOk : ExitSomeFailed;
         }
 
         public static List<AppEntry> ResolveSelection(CliOptions opts, out List<string> missing)

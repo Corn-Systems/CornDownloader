@@ -1195,7 +1195,7 @@ namespace CornDownloader
                 Id = "tailscale.tailscale",
                 Name = "Tailscale", Category = "Utilities & System Tools", IconChar = "🔗",
                 Description = "Zero-config WireGuard mesh VPN between your devices",
-                WingetId = "tailscale.tailscale",
+                WingetId = "Tailscale.Tailscale",
             },
 
             // ── CUSTOMIZATION (batch 4 — Nov 2026) ───────────────────────────

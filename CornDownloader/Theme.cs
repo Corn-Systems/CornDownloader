@@ -33,7 +33,7 @@ namespace CornDownloader
 
         public static readonly Color TEXT_PRI    = Color.FromArgb(240, 238, 252);
         public static readonly Color TEXT_SEC    = Color.FromArgb(160, 157, 192);
-        public static readonly Color MUTED       = Color.FromArgb(101,  97, 160);
+        public static readonly Color MUTED       = Color.FromArgb(135, 131, 190);   // 4.9:1 or better on every background
 
         public const string MonoFont  = "Courier New";
         public const string EmojiFont = "Segoe UI Emoji";

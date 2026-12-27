@@ -27,6 +27,7 @@ namespace CornDownloader
         private          Label       _updateBadge;
         private          ComboBox    _versionPicker;
         private          Button      _versionToggle;
+        private          bool        _hasLog;           // log button shown; status text moves right of it
         private          bool        _versionsLoaded;   // winget list fetched (a pinned pack adds one item first)
         private          RichTextBox _tileLog;
         private          Panel       _logDrawer;
@@ -101,8 +102,8 @@ namespace CornDownloader
                     Color checkFill = _forceReinstall ? Theme.METEOR : accent;
                     using var brush = new SolidBrush(checkFill);
                     g.FillRectangle(brush, Width - Dpi.S(22), Dpi.S(6), Dpi.S(16), Dpi.S(16));
-                    using var whitePen = new Pen(Color.White, 2f);
-                    g.DrawLines(whitePen, new[]
+                    using var tickPen = new Pen(Theme.ACCENT_TEXT, 2f);
+                    g.DrawLines(tickPen, new[]
                     {
                         new Point(Width - Dpi.S(19), Dpi.S(14)),
                         new Point(Width - Dpi.S(15), Dpi.S(18)),
@@ -193,7 +194,7 @@ namespace CornDownloader
 
             var catBadge = new Label
             {
-                Text      = app.Category.ToUpperInvariant(),
+                Text      = MainForm.CategoryLabel(app.Category),
                 ForeColor = Theme.MUTED,
                 BackColor = Color.Transparent,
                 AutoSize  = true,
@@ -227,15 +228,15 @@ namespace CornDownloader
             };
             _dpi.Add(() =>
             {
-                methodBadge.Font     = Theme.Font(Theme.MonoFont, 6f);
+                methodBadge.Font     = Theme.Font(Theme.MonoFont, 7f);
                 methodBadge.Padding  = new Padding(Dpi.S(2), Dpi.S(1), Dpi.S(2), Dpi.S(1));
                 methodBadge.Location = new Point(Dpi.S(10), Dpi.S(50));
-                catBadge.Font        = Theme.Font(Theme.MonoFont, 5.5f);
+                catBadge.Font        = Theme.Font(Theme.MonoFont, 7f);
                 catBadge.Location    = new Point(Dpi.S(10) + methodBadge.PreferredWidth + Dpi.S(6), Dpi.S(52));
                 _statusDot.Font      = Theme.Font(Theme.MonoFont, 7f);
-                _statusDot.Location  = new Point(Dpi.S(10), Dpi.S(104));
+                PlaceStatusText();
                 _progressBar.SetBounds(Dpi.S(10), Dpi.S(118), Width - Dpi.S(20), Dpi.S(4));
-                _updateBadge.Font     = Theme.Font(Theme.MonoFont, 6.5f);
+                _updateBadge.Font     = Theme.Font(Theme.MonoFont, 7f);
                 _updateBadge.Location = new Point(Dpi.S(10), Dpi.S(104));
             });
 
@@ -266,9 +267,9 @@ namespace CornDownloader
                 // DPI re-layout can't leave stale anchor distances behind.
                 _dpi.Add(() =>
                 {
-                    _versionToggle.Font = Theme.Font(Theme.MonoFont, 5.5f);
-                    _versionToggle.SetBounds(Width - Dpi.S(50), Dpi.S(50), Dpi.S(44), Dpi.S(16));
-                    _versionPicker.Font = Theme.Font(Theme.MonoFont, 6.5f);
+                    _versionToggle.Font = Theme.Font(Theme.MonoFont, 7f);
+                    _versionToggle.SetBounds(Width - Dpi.S(52), Dpi.S(48), Dpi.S(46), Dpi.S(20));
+                    _versionPicker.Font = Theme.Font(Theme.MonoFont, 7f);
                     _versionPicker.SetBounds(Dpi.S(10), Dpi.S(BASE_HEIGHT - 2), Width - Dpi.S(20), Dpi.S(20));
                 });
                 _versionPicker.Items.Add("latest (default)");
@@ -317,9 +318,9 @@ namespace CornDownloader
             };
             _dpi.Add(() =>
             {
-                _logToggleBtn.Font = Theme.Font(Theme.MonoFont, 5.5f);
-                _logToggleBtn.SetBounds(Dpi.S(10), Dpi.S(104), Dpi.S(44), Dpi.S(16));
-                _tileLog.Font      = Theme.Font(Theme.MonoFont, 6f);
+                _logToggleBtn.Font = Theme.Font(Theme.MonoFont, 7f);
+                _logToggleBtn.SetBounds(Dpi.S(8), Dpi.S(101), Dpi.S(48), Dpi.S(17));
+                _tileLog.Font      = Theme.Font(Theme.MonoFont, 7f);
                 _logDrawer.Padding = new Padding(Dpi.S(4), Dpi.S(3), Dpi.S(2), Dpi.S(2));
                 _logDrawer.SetBounds(0, Dpi.S(BASE_HEIGHT), Width, Dpi.S(LOG_HEIGHT));
             });
@@ -502,6 +503,18 @@ namespace CornDownloader
             _logDrawer.Location = new Point(0, Dpi.S(BASE_HEIGHT) + verH);
         }
 
+        // The status text shares its row with the log button once there is log output.
+        private void PlaceStatusText() =>
+            _statusDot.Location = new Point(Dpi.S(_hasLog ? 60 : 10), Dpi.S(104));
+
+        private void ShowStatus(string text, Color color)
+        {
+            _statusDot.Text      = text;
+            _statusDot.ForeColor = color;
+            _statusDot.Visible   = true;
+            _updateBadge.Visible = false;
+        }
+
         // Called by MainForm after the window moves to a monitor with a different DPI.
         public void ApplyDpi()
         {
@@ -535,11 +548,13 @@ namespace CornDownloader
             }
             _tileLog.AppendText(msg + "\n");
             _tileLog.ScrollToCaret();
-            if (!_logToggleBtn.Visible)
+            if (!_hasLog)
             {
-                _logToggleBtn.Visible   = true;
-                _statusDot.Visible      = false;   // log button takes the status-dot row
-                _updateBadge.Visible    = false;
+                _hasLog = true;
+                _logToggleBtn.Visible = true;
+                _updateBadge.Visible  = false;
+                _statusDot.Visible    = true;
+                PlaceStatusText();
             }
         }
 
@@ -549,31 +564,25 @@ namespace CornDownloader
             {
                 case InstallStatus.Installing:
                 case InstallStatus.Downloading:
-                    if (!_logToggleBtn.Visible) { _statusDot.Text = "⏳ Installing..."; _statusDot.ForeColor = Theme.WARNING; }
+                    ShowStatus("⏳ Installing...", Theme.WARNING);
                     break;
                 case InstallStatus.Success:
                     _logToggleBtn.ForeColor  = Theme.SUCCESS;
                     _logToggleBtn.Text       = _logExpanded ? "log ▾" : "log ▸";
-                    _statusDot.Text          = "✔ Done";
-                    _statusDot.ForeColor     = Theme.SUCCESS;
-                    _statusDot.Visible       = !_logToggleBtn.Visible;
+                    ShowStatus("✔ Done", Theme.SUCCESS);
                     _progressBar.Visible     = false;
                     IsChecked = false;
                     break;
                 case InstallStatus.Failed:
                     _logToggleBtn.ForeColor  = Theme.DANGER;
-                    _statusDot.Text          = "✘ Failed";
-                    _statusDot.ForeColor     = Theme.DANGER;
-                    _statusDot.Visible       = !_logToggleBtn.Visible;
+                    ShowStatus("✘ Failed", Theme.DANGER);
                     _progressBar.Visible     = false;
                     break;
                 case InstallStatus.Skipped:
                     // Cancelled / skipped: previously had no case, so the tile sat on
                     // "⏳ Installing..." with its progress bar showing until restart.
                     _logToggleBtn.ForeColor  = Theme.MUTED;
-                    _statusDot.Text          = "⊘ Skipped";
-                    _statusDot.ForeColor     = Theme.MUTED;
-                    _statusDot.Visible       = !_logToggleBtn.Visible;
+                    ShowStatus("⊘ Skipped", Theme.MUTED);
                     _progressBar.Visible     = false;
                     break;
             }
@@ -591,17 +600,14 @@ namespace CornDownloader
                 _progressBar.Style   = ProgressBarStyle.Continuous;
                 _progressBar.Value   = Math.Min(percent, 100);
                 _progressBar.Visible = true;
-                if (!_logToggleBtn.Visible) { _statusDot.Text = $"⏳ {percent}%"; _statusDot.ForeColor = Theme.WARNING; }
+                ShowStatus($"⏳ {percent}%", Theme.WARNING);
             }
         }
 
         // Free-form line in the status row (uninstall progress / result).
         public void ShowNote(string text, Color color)
         {
-            _statusDot.Text      = text;
-            _statusDot.ForeColor = color;
-            _statusDot.Visible   = !_logToggleBtn.Visible;
-            _updateBadge.Visible = false;
+            ShowStatus(text, color);
             _progressBar.Visible = false;
             Invalidate();
         }
@@ -624,9 +630,7 @@ namespace CornDownloader
             {
                 _forceReinstall    = false;
                 _app.ForceReinstall = false;
-                _statusDot.Text    = "✔ Installed";
-                _statusDot.ForeColor = Theme.SUCCESS;
-                _statusDot.Visible = !_logToggleBtn.Visible;   // the log button shares this row
+                ShowStatus("✔ Installed", Theme.SUCCESS);
                 BackColor          = _normalBg;
                 _checked           = false;
                 Cursor             = Cursors.Hand;
@@ -636,10 +640,11 @@ namespace CornDownloader
 
         public void SetHasUpdate(bool hasUpdate)
         {
-            // Status dot, update badge and log button all share one row — show exactly one.
-            bool logRow = _logToggleBtn.Visible;
-            _updateBadge.Visible = hasUpdate && !logRow;
-            _statusDot.Visible   = !hasUpdate && !logRow;
+            // Status text and update badge share one spot. Once an install / update has run on
+            // this tile, its result stays up rather than being replaced by the badge.
+            bool showBadge = hasUpdate && !_hasLog;
+            _updateBadge.Visible = showBadge;
+            _statusDot.Visible   = !showBadge;
             Invalidate();
         }
 

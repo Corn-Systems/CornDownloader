@@ -34,12 +34,25 @@ namespace CornDownloader
                 return HeadlessRunner.Run(opts);
 
             // Single instance — two copies would race on settings.json and, worse, on winget.
-            using var mutex = new Mutex(initiallyOwned: true, MutexName, out bool isFirst);
+            // Opening a mutex held by an elevated copy or another Windows user throws instead of
+            // returning isFirst = false; either way another copy is running.
+            Mutex mutex = null;
+            bool isFirst = false, accessDenied = false;
+            try { mutex = new Mutex(initiallyOwned: true, MutexName, out isFirst); }
+            catch (UnauthorizedAccessException ex) { accessDenied = true; SessionLog.Write("SINGLE-INSTANCE", ex); }
+            using var mutexLifetime = mutex;
             if (!isFirst)
             {
                 if (opts.Headless)
                 {
                     HeadlessRunner.Out($"{AppInfo.Name} is already running — refusing to start a second instance.");
+                    return HeadlessRunner.ExitAlreadyRunning;
+                }
+                if (accessDenied)
+                {
+                    // Its window can't be activated from here, so say why nothing opened.
+                    MessageBox.Show($"{AppInfo.Name} is already running as administrator or under another Windows user.\n\nClose that copy first.",
+                        AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Information);
                     return HeadlessRunner.ExitAlreadyRunning;
                 }
                 try { using var ev = EventWaitHandle.OpenExisting(ActivateEventName); ev.Set(); }
