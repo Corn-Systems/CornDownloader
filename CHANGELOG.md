@@ -2,6 +2,28 @@
 
 All notable changes to Corn Downloader from **1.3.0** onward. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.2] - 2026-12-27
+
+Bug fixes, easier-to-read tiles, and a refactor that cuts the code by about a quarter.
+
+### Fixed
+- **Tailscale** could never install: the catalog had its winget id in the wrong case (`tailscale.tailscale` → `Tailscale.Tailscale`) and `--exact` is case-sensitive.
+- **Updates that did nothing were reported as successful** for apps whose installed version winget can't read. They now upgrade (`--include-unknown`), and "no applicable update" shows as skipped.
+- **Crash at launch** when a copy was already running as administrator or under another Windows user. It now says so instead.
+- **Cancel** during a direct install reported "Cancelled" even if the installer went on to finish. The real result is now shown, with a message when Windows won't let the app stop an elevated installer.
+- **`--silent`** exited with 0 after being cancelled; it now exits with 1.
+- **Right-click menu:** the first right-click on a tile did nothing, and right-clicking also toggled the tile.
+- **Tile status** ("✘ Failed", "✔ Installed", download percentage) was hidden as soon as the first log line arrived. It now sits next to the log button.
+- Update batches now show progress on the taskbar.
+- "Waiting for background scan to finish..." no longer stays in the sidebar after the scan ends.
+
+### Changed
+- **Readability:** brighter muted text, a dark tick on gold, and no text smaller than 7 pt.
+- **Faster bulk selection:** ALL, NONE, RECOMMENDED, CLEAR and presets recount once per click instead of once per tile.
+- Tile badges use the sidebar's short category names, and "MEDIA & ENTERTAIN." is now "MEDIA & ENT." so it fits on one line.
+- **Refactor:** the catalog is one short entry per app, install / retry / update share one code path, and repeated button, error and file helpers are merged. Catalog `Id`s are unchanged, so existing packs still match.
+- Version bumped to **1.4.2** (`CornDownloader.csproj`, `App.manifest`, README).
+
 ## [1.4.1] - 2026-12-16
 
 Catalog health pass, a winget → direct-download fallback, two picker fixes and 84 new apps.
@@ -98,6 +120,7 @@ Audit pass on top of 1.3.0: every catalog link and winget ID was checked against
 ### Project structure
 - File and folder names are now PascalCase in git as well as on disk (1.3.0 only renamed them on disk): the `CornDownloader/` folder, `MainForm.cs`, `Program.cs`, `DownloadManager.cs`, `AppCatalog.cs`, `App.manifest`, `CornDownloader.csproj`, `CornDownloader.sln`.
 
+[1.4.2]: https://github.com/Corn-Systems/CornDownloader/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/Corn-Systems/CornDownloader/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Corn-Systems/CornDownloader/compare/v1.3.1...v1.4.0
 [1.3.1]: https://github.com/Corn-Systems/CornDownloader/compare/v1.3.0...v1.3.1
