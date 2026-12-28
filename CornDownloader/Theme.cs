@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Windows.Forms;
 using CornSystems;
 
 namespace CornDownloader
@@ -10,7 +11,6 @@ namespace CornDownloader
     internal static class Theme
     {
         public static readonly Color BG          = Color.FromArgb(  8,   8,  18);
-        public static readonly Color BG2         = Color.FromArgb( 13,  13,  32);
         public static readonly Color SURFACE     = Color.FromArgb( 19,  18,  42);
         public static readonly Color SURFACE2    = Color.FromArgb( 26,  24,  53);
         public static readonly Color CARD        = Color.FromArgb( 16,  15,  34);
@@ -22,7 +22,6 @@ namespace CornDownloader
         public static readonly Color ACCENT_DIM  = Color.FromArgb(201, 153,  30);
         public static readonly Color ACCENT_TEXT = Color.FromArgb(  8,   8,  18);
         public static readonly Color METEOR      = Color.FromArgb(244,  81,  30);
-        public static readonly Color SKY_PURPLE  = Color.FromArgb(124,  58, 237);
 
         public static readonly Color SUCCESS     = Color.FromArgb( 34, 197,  94);
         public static readonly Color WARNING     = Color.FromArgb(251, 191,  36);
@@ -61,5 +60,18 @@ namespace CornDownloader
         }
 
         private static readonly Dictionary<(string, float, FontStyle), Font> _fonts = new();
+
+        // The one flat button style. No border colour = borderless.
+        public static Button FlatButton(string text, Color back, Color fore, Color? border = null)
+        {
+            var btn = new Button
+            {
+                Text = text, BackColor = back, ForeColor = fore,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand
+            };
+            btn.FlatAppearance.BorderSize = border.HasValue ? 1 : 0;
+            if (border.HasValue) btn.FlatAppearance.BorderColor = border.Value;
+            return btn;
+        }
     }
 }

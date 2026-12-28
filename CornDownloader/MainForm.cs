@@ -19,8 +19,9 @@ namespace CornDownloader
         private readonly CliOptions _cli;
         private readonly Dictionary<AppEntry, AppTile> _tiles          = new();
         private readonly Dictionary<string, Button>    _sidebarBtns    = new();
-        private readonly Dictionary<AppEntry, bool>    _installedCache = new();
-        private readonly Dictionary<AppEntry, bool>    _upgradeCache   = new();
+        private readonly HashSet<AppEntry>             _installed      = new();
+        private readonly HashSet<AppEntry>             _updatable      = new();
+        private readonly Dictionary<string, int>       _categoryTotals;
         private readonly string[] _categories;
         private AppSettings _settings;
 
@@ -28,6 +29,7 @@ namespace CornDownloader
         private bool   _isInstalling   = false;
         private bool   _initialized    = false;
         private bool   _closing        = false;
+        private bool   _bulkSelecting  = false;   // see BulkSelect
         private CancellationTokenSource _cts;
         private readonly CancellationTokenSource _lifetimeCts = new();   // cancels background scans on close
         // Startup upgrade scan; installs/upgrades wait on it so the status label makes sense
@@ -82,10 +84,10 @@ namespace CornDownloader
             _cli      = cli;
             _settings = SettingsManager.Load();
             // winget discovery runs in RunStartupAsync so the window shows immediately.
-            _dm       = new DownloadManager(detectWinget: false) { WingetScope = cli?.Scope ?? _settings.WingetScope ?? "auto" };
-            _categories = new[] { "All" }
-                .Concat(AppCatalog.All.Select(a => a.Category).Distinct().OrderBy(c => c))
-                .ToArray();
+            _dm       = new DownloadManager { WingetScope = cli?.Scope ?? _settings.WingetScope ?? "auto" };
+            _categoryTotals = AppCatalog.All.GroupBy(a => a.Category).ToDictionary(g => g.Key, g => g.Count());
+            _categories     = _categoryTotals.Keys.OrderBy(c => c).Prepend("All").ToArray();
+            _categoryTotals["All"] = AppCatalog.All.Count;
 
             InitializeComponent();
             ValidateCatalog();
@@ -191,11 +193,10 @@ namespace CornDownloader
             {
                 var entries = HeadlessRunner.ResolveSelection(_cli, out var missing);
                 foreach (var e in entries)
-                    if (_tiles.TryGetValue(e, out var tile))
-                    {
-                        tile.IsChecked = true;
-                        if (!string.IsNullOrEmpty(e.PinnedVersion)) tile.SetPinnedVersion(e.PinnedVersion);
-                    }
+                {
+                    _tiles[e].IsChecked = true;
+                    _tiles[e].SetPinnedVersion(e.PinnedVersion);
+                }
                 Log($"[CLI] preselected {entries.Count} app(s){(missing.Count > 0 ? $", {missing.Count} not in catalog" : "")}");
             }
             catch (Exception ex)
@@ -280,7 +281,7 @@ namespace CornDownloader
             string folder = _cli?.Folder ?? _settings.DownloadFolder;
             if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder))
                 folder = AppPaths.DefaultDownloadFolder;
-            if (_folderBox != null) _folderBox.Text = folder;
+            _folderBox.Text = folder;
 
             // The prefer-winget checkbox is set in OnWingetDetected once discovery finishes.
         }
@@ -289,9 +290,9 @@ namespace CornDownloader
         {
             // Command-line overrides (--folder, --no-winget) apply to this run only, and a
             // launch where winget wasn't found must not flip the saved preference off.
-            if (_folderBox != null && _cli?.Folder == null)
+            if (_cli?.Folder == null)
                 _settings.DownloadFolder = _folderBox.Text.Trim();
-            if (_preferWingetChk != null && _preferWingetChk.Enabled && !(_cli?.NoWinget ?? false))
+            if (_preferWingetChk.Enabled && !(_cli?.NoWinget ?? false))
                 _settings.PreferWinget = _preferWingetChk.Checked;
             _settings.WindowState    = this.WindowState == FormWindowState.Maximized ? "Maximized" : "Normal";
             if (this.WindowState == FormWindowState.Normal)
@@ -305,14 +306,17 @@ namespace CornDownloader
 
         // ── Winget scans ──────────────────────────────────────────────────────
 
-        private void UpdateInstalledSummary()
-        {
-            int ic = _installedCache.Values.Count(v => v);
-            SetScanStatus($"✔ {ic}/{AppCatalog.All.Count} apps installed", Theme.SUCCESS);
-        }
+        private void UpdateInstalledSummary() =>
+            SetScanStatus($"✔ {_installed.Count}/{AppCatalog.All.Count} apps installed", Theme.SUCCESS);
 
         private void SetScanStatus(string text, Color color) =>
-            Ui(() => { if (_scanStatusLabel != null) { _scanStatusLabel.Text = text; _scanStatusLabel.ForeColor = color; } });
+            Ui(() => { _scanStatusLabel.Text = text; _scanStatusLabel.ForeColor = color; });
+
+        private static void Refill(HashSet<AppEntry> set, HashSet<string> wingetIds)
+        {
+            set.Clear();
+            set.UnionWith(AppCatalog.All.Where(a => a.HasWinget && wingetIds.Contains(a.WingetId)));
+        }
 
         private async Task RefreshWingetSourcesAsync(CancellationToken ct)
         {
@@ -326,13 +330,10 @@ namespace CornDownloader
         {
             if (!_dm.WingetAvailable) return;
             var installedIds = await _dm.GetAllInstalledIdsAsync(ct);
-            foreach (var app in AppCatalog.All)
-                _installedCache[app] = !string.IsNullOrEmpty(app.WingetId) && installedIds.Contains(app.WingetId);
-
             Ui(() =>
             {
-                foreach (var kv in _tiles)
-                    if (_installedCache.TryGetValue(kv.Key, out bool inst)) kv.Value.SetInstalled(inst);
+                Refill(_installed, installedIds);
+                foreach (var (app, tile) in _tiles) tile.SetInstalled(_installed.Contains(app));
 
                 _installedScanDone = true;
                 if (installedIds.Count == 0)
@@ -348,124 +349,119 @@ namespace CornDownloader
         {
             if (!_dm.WingetAvailable) return;
             var updatableIds = await _dm.GetAvailableUpdatesAsync(ct);
-            foreach (var app in AppCatalog.All)
-                _upgradeCache[app] = !string.IsNullOrEmpty(app.WingetId) && updatableIds.Contains(app.WingetId);
-
             Ui(() =>
             {
-                foreach (var kv in _tiles)
-                    if (_upgradeCache.TryGetValue(kv.Key, out bool u)) kv.Value.SetHasUpdate(u);
+                Refill(_updatable, updatableIds);
+                foreach (var (app, tile) in _tiles) tile.SetHasUpdate(_updatable.Contains(app));
                 _upgradeScanDone = true;
                 RefreshUpgradeButton();
-                RefreshFilterChips();
                 if (_statusFilter == "Updates") PopulateApps(_activeCategory);
             });
         }
 
         private void RefreshUpgradeButton()
         {
-            if (_upgradeBtn == null) return;
-            int count = _upgradeCache.Values.Count(v => v);
+            int count = _updatable.Count;
             _upgradeBtn.Visible = count > 0;
             _upgradeBtn.Enabled = count > 0 && !_isInstalling;
-            _upgradeBtn.Text    = count > 0 ? $"⬆  Update {count} App{(count == 1 ? "" : "s")}" : "";
+            _upgradeBtn.Text    = $"⬆  Update {count} App{(count == 1 ? "" : "s")}";
             LayoutPanels();
             RefreshFilterChips();
         }
 
-        private async Task WaitForBackgroundScanAsync()
+        // ── Batches (install, retry, update) ──────────────────────────────────
+
+        // Claims the one batch slot before the first await, so a second click can't start
+        // another, then waits for winget detection and the startup scan. False = window closed.
+        private async Task<bool> BeginBatchAsync()
         {
-            if (_upgradeScanTask != null && !_upgradeScanTask.IsCompleted)
+            _isInstalling = true;
+            _installBtn.Enabled = _upgradeBtn.Enabled = false;
+            if (_wingetDetectTask is { IsCompleted: false })
+            {
+                _statusLabel.Text = "⏳ Waiting for winget detection...";
+                await _wingetDetectTask;   // logs its own failures
+            }
+            if (_upgradeScanTask is { IsCompleted: false })
             {
                 SetScanStatus("⏳ Waiting for background scan to finish...", Theme.TEXT_SEC);
                 try { await _upgradeScanTask; }
                 catch (Exception ex) { SessionLog.Write("SCAN-WAIT", ex); }
+                UpdateInstalledSummary();
             }
+            return !_closing && !IsDisposed;
         }
 
-        // ── Upgrade ───────────────────────────────────────────────────────────
-
-        private async void OnUpgradeClicked(object sender, EventArgs e)
+        // Runs one batch with the buttons locked and reports it. Returns null when there is
+        // nothing to show afterwards: cancelled, crashed, or the window was closed.
+        private async Task<List<InstallResult>> RunBatchAsync(string verb, string doneText, int count,
+            Func<CancellationToken, Task<List<InstallResult>>> work)
         {
-            if (_isInstalling) return;
-            var toUpgrade = _upgradeCache.Where(kv => kv.Value).Select(kv => kv.Key).ToList();
-            if (toUpgrade.Count == 0) return;
-
-            _isInstalling = true;   // claim the slot before the first await so a second click can't start another batch
-            _upgradeBtn.Enabled = false;
-            await WaitForBackgroundScanAsync();
-            if (_closing || IsDisposed) return;
-
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
-            _upgradeBtn.Enabled = false; _upgradeBtn.Text = "⏳ Updating...";
-            _installBtn.Enabled = false;
-            _cancelBtn.Enabled = true;
-            _cancelBtn.Visible = true;
-            _overallProgress.Maximum = toUpgrade.Count; _overallProgress.Value = 0;
-            int done = 0;
-            Log($"[UPGRADE] Upgrading {toUpgrade.Count} app(s) — {DateTime.Now:HH:mm:ss}");
-
-            var results = new List<InstallResult>();
+            SetInstallingUi(true, $"⏳ {verb}...", count);
+            Log($"[START] {verb} {count} app(s) — {DateTime.Now:HH:mm:ss}");
             try
             {
-                foreach (var app in toUpgrade)
-                {
-                    if (token.IsCancellationRequested) break;
-                    var result = await _dm.UpgradeAsync(app,
-                        msg => Ui(() =>
-                        {
-                            _statusLabel.Text = $"{app.Name}: {msg}";
-                            Log($"[{app.Name}] {msg}");
-                            if (_tiles.TryGetValue(app, out var t)) { t.SetStatus(InstallStatus.Installing); t.AppendLog(msg); }
-                        }),
-                        token);
-                    results.Add(result);
-                    done++;
-                    Ui(() =>
-                    {
-                        _overallProgress.Value = done;
-                        if (_tiles.TryGetValue(app, out var tile))
-                        {
-                            tile.SetStatus(result.Status);
-                            if (result.Status == InstallStatus.Success) tile.SetHasUpdate(false);
-                        }
-                        if (result.Status == InstallStatus.Success) _upgradeCache[app] = false;
-                    });
-                }
+                var results = await work(token);
+                if (_closing || IsDisposed) return null;
+                ReportBatch(results, count, doneText);
+                return token.IsCancellationRequested ? null : results;
             }
             catch (Exception ex)
             {
-                SessionLog.Write("UPGRADE", ex);
-                Log($"[UPGRADE] aborted: {ex.Message}");
+                SessionLog.Write("BATCH", ex);
+                Log($"[BATCH] aborted: {ex.Message}");
+                return null;
             }
-            finally
+            finally { SetInstallingUi(false, "⬇  INSTALL", 0); }   // never leave the UI locked
+        }
+
+        private async void OnUpgradeClicked(object sender, EventArgs e)
+        {
+            if (_isInstalling || _updatable.Count == 0) return;
+            var toUpgrade = _updatable.ToList();
+            if (!await BeginBatchAsync()) return;
+
+            var results = await RunBatchAsync("Updating", "Updates done", toUpgrade.Count, async token =>
             {
-                _isInstalling = false; _installBtn.Enabled = true;
-                _cancelBtn.Visible = false;
-                _cts?.Dispose(); _cts = null;
-            }
-            if (_closing || IsDisposed) return;   // window closed mid-upgrade — nothing left to update
+                var done = new List<InstallResult>();
+                foreach (var app in toUpgrade)
+                {
+                    if (token.IsCancellationRequested) break;
+                    var result = await _dm.UpgradeAsync(app, msg => OnAppProgress(app, InstallStatus.Installing, msg), token);
+                    done.Add(result);
+                    OnOverallProgress(done.Count, toUpgrade.Count);
+                    OnAppProgress(app, result.Status, result.Message);
+                }
+                return done;
+            });
+            if (results == null) return;
 
-            int ok = results.Count(r => r.Status == InstallStatus.Success);
-            int fail = results.Count(r => r.Status == InstallStatus.Failed);
-            _statusLabel.Text = $"Updates done — {ok} succeeded, {fail} failed.";
-            Log($"[UPGRADE DONE] {ok}/{toUpgrade.Count} — {DateTime.Now:HH:mm:ss}");
-
-            RefreshUpgradeButton();
-
-            if (!token.IsCancellationRequested)
-            {
-                using var summary = new SummaryForm(results, allowRetry: false);
-                summary.ShowDialog(this);
-            }
+            using var summary = new SummaryForm(results, allowRetry: false);
+            summary.ShowDialog(this);
         }
 
         // ── Export / Import ───────────────────────────────────────────────────
 
+        private List<AppEntry> SelectedApps() =>
+            _tiles.Where(kv => kv.Value.IsChecked).Select(kv => kv.Key).ToList();
+
+        private static SelectionPack BuildPack(List<AppEntry> apps) => new SelectionPack
+        {
+            CreatedAt = DateTime.Now.ToString("o"),
+            Apps      = apps.Select(a => new PackedApp { Id = a.Id, Name = a.Name, PinnedVersion = a.PinnedVersion }).ToList()
+        };
+
+        private void ShowError(string what, string tag, Exception ex)
+        {
+            SessionLog.Write(tag, ex);
+            MessageBox.Show(this, $"{what}:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
+        }
+
         private void ExportSelections()
         {
-            var selected = _tiles.Where(kv => kv.Value.IsChecked).Select(kv => kv.Key).ToList();
+            var selected = SelectedApps();
             if (selected.Count == 0)
             {
                 MessageBox.Show("No apps selected to export.", "Nothing to export",
@@ -482,23 +478,13 @@ namespace CornDownloader
             };
             if (dlg.ShowDialog() != DialogResult.OK) return;
 
-            var pack = new SelectionPack
-            {
-                CreatedAt = DateTime.Now.ToString("o"),
-                Apps = selected.Select(a => new PackedApp { Id = a.Id, Name = a.Name, PinnedVersion = a.PinnedVersion }).ToList()
-            };
-
             try
             {
-                SettingsManager.WritePack(dlg.FileName, pack);
+                SettingsManager.WritePack(dlg.FileName, BuildPack(selected));
                 _statusLabel.Text = $"✔ Exported {selected.Count} apps.";
                 Log($"[EXPORT] {selected.Count} apps → {dlg.FileName}");
             }
-            catch (Exception ex)
-            {
-                SessionLog.Write("EXPORT", ex);
-                MessageBox.Show($"Export failed:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            catch (Exception ex) { ShowError("Export failed", "EXPORT", ex); }
         }
 
         private void ImportSelections()
@@ -522,35 +508,33 @@ namespace CornDownloader
 
                 ApplyPack(pack, Path.GetFileName(dlg.FileName), showMissing: true);
             }
-            catch (Exception ex)
-            {
-                SessionLog.Write("IMPORT", ex);
-                MessageBox.Show($"Import failed:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            catch (Exception ex) { ShowError("Import failed", "IMPORT", ex); }
         }
 
         // Shared by Import and the preset strip: replace the selection with the pack's apps.
         private void ApplyPack(SelectionPack pack, string label, bool showMissing)
         {
-            foreach (var tile in _tiles.Values) tile.IsChecked = false;
-
             int matched = 0, alreadyInstalled = 0;
             var missingNames = new List<string>();
-            foreach (var packed in pack.Apps)
+            BulkSelect(() =>
             {
-                var entry = AppCatalog.Find(packed.Id, packed.Name);
-                if (entry == null || !_tiles.TryGetValue(entry, out var tile)) { missingNames.Add(packed.Name ?? packed.Id); continue; }
-                if (_installedCache.TryGetValue(entry, out bool inst) && inst) { alreadyInstalled++; continue; }
+                foreach (var tile in _tiles.Values) tile.IsChecked = false;
+                foreach (var packed in pack.Apps)
+                {
+                    var entry = AppCatalog.Find(packed.Id, packed.Name);
+                    if (entry == null) { missingNames.Add(packed.Name ?? packed.Id); continue; }
+                    if (IsInstalled(entry)) { alreadyInstalled++; continue; }
 
-                tile.IsChecked = true;
-                // PinnedVersion is session-scoped: it lives on the catalog entry until restart.
-                // A pack without a pin means "latest", so clear any pin left from earlier.
-                entry.PinnedVersion = string.IsNullOrEmpty(packed.PinnedVersion) ? null : packed.PinnedVersion;
-                tile.SetPinnedVersion(entry.PinnedVersion);
-                if (tile.IsChecked) matched++;
-            }
+                    var tile = _tiles[entry];
+                    tile.IsChecked = true;
+                    // PinnedVersion is session-scoped: it lives on the catalog entry until restart.
+                    // A pack without a pin means "latest", so clear any pin left from earlier.
+                    entry.PinnedVersion = string.IsNullOrEmpty(packed.PinnedVersion) ? null : packed.PinnedVersion;
+                    tile.SetPinnedVersion(entry.PinnedVersion);
+                    if (tile.IsChecked) matched++;
+                }
+            });
 
-            UpdateSelectionCount();
             _statusLabel.Text = $"✔ {label}: {matched} app{(matched == 1 ? "" : "s")} selected" +
                                 (alreadyInstalled > 0 ? $" ({alreadyInstalled} already installed)." : ".");
             Log($"[PACK] {label}: {matched}/{pack.Apps.Count} selected, {alreadyInstalled} installed, {missingNames.Count} missing");
@@ -570,7 +554,7 @@ namespace CornDownloader
         private async void OnUninstallRequested(AppEntry app, AppTile tile)
         {
             if (_isInstalling) { _statusLabel.Text = "⏳ Wait for the current batch to finish before uninstalling."; return; }
-            if (!_dm.WingetAvailable || string.IsNullOrEmpty(app.WingetId)) return;
+            if (!_dm.WingetAvailable || !app.HasWinget) return;
 
             var answer = MessageBox.Show(this,
                 $"Uninstall {app.Name}?\n\nwinget runs the app's own uninstaller silently. Settings or data the app keeps may be removed too.",
@@ -599,7 +583,7 @@ namespace CornDownloader
             catch (Exception ex)
             {
                 SessionLog.Write("UNINSTALL", ex);
-                result = new InstallResult { App = app, Status = InstallStatus.Failed, Message = ex.Message };
+                result = InstallResult.Of(app, InstallStatus.Failed, ex.Message);
             }
             finally
             {
@@ -611,8 +595,8 @@ namespace CornDownloader
             switch (result.Status)
             {
                 case InstallStatus.Success:
-                    _installedCache[app] = false;
-                    _upgradeCache[app]   = false;
+                    _installed.Remove(app);
+                    _updatable.Remove(app);
                     tile.SetInstalled(false);
                     tile.ShowNote(result.RebootRequired ? "⟳ Uninstalled (restart)" : "○ Uninstalled", Theme.MUTED);
                     if (_installedScanDone) UpdateInstalledSummary();
@@ -698,44 +682,29 @@ namespace CornDownloader
             int topH     = Dpi.S(60);
             int botH     = Dpi.S(120);
             int sideW    = Dpi.S(210);
-            int logH     = (_logPanel != null && _logPanel.Visible) ? _logPanel.Height : 0;
+            int logH     = _logPanel.Visible ? _logPanel.Height : 0;
             int contentH = h - topH - botH - logH;
 
             _topBar.SetBounds(0, 0, w, topH);
             _sidebarHost.SetBounds(0, topH, sideW, contentH);
             _mainArea.SetBounds(sideW, topH, w - sideW, contentH);
 
-            if (_logPanel != null)
-            {
-                _logPanel.SetBounds(0, topH + contentH, w, _logPanel.Height);
-                _logClose.Location = new Point(_logPanel.Width - Dpi.S(80), Dpi.S(4));
-            }
-
+            _logPanel.SetBounds(0, topH + contentH, w, _logPanel.Height);
+            _logClose.Location = new Point(w - Dpi.S(80), Dpi.S(4));
             _bottomBar.SetBounds(0, h - botH, w, botH);
 
-            if (_clearBtn != null && _installBtn != null && _logToggle != null)
-            {
-                int bw = _bottomBar.Width;
-                _installBtn.Location = new Point(bw - Dpi.S(16) - _installBtn.Width, Dpi.S(42));
-                _clearBtn.Location   = new Point(_installBtn.Left - Dpi.S(8) - _clearBtn.Width, Dpi.S(42));
-                if (_cancelBtn != null)
-                    _cancelBtn.Location = new Point(_clearBtn.Left - Dpi.S(8) - _cancelBtn.Width, Dpi.S(42));
-                _logToggle.Location  = new Point(bw - Dpi.S(16) - _logToggle.Width, Dpi.S(11));
+            _installBtn.Location = new Point(w - Dpi.S(16) - _installBtn.Width, Dpi.S(42));
+            _clearBtn.Location   = new Point(_installBtn.Left - Dpi.S(8) - _clearBtn.Width, Dpi.S(42));
+            _cancelBtn.Location  = new Point(_clearBtn.Left - Dpi.S(8) - _cancelBtn.Width, Dpi.S(42));
+            _logToggle.Location  = new Point(w - Dpi.S(16) - _logToggle.Width, Dpi.S(11));
+            // Status text gets whatever is left of the row and ellipsises past that.
+            _statusLabel.Width = Math.Max(Dpi.S(120), _cancelBtn.Left - Dpi.S(12) - _statusLabel.Left);
 
-                // Status text gets whatever is left of the row and ellipsises past that.
-                int statusRight = (_cancelBtn ?? _clearBtn).Left - Dpi.S(12);
-                _statusLabel.Width = Math.Max(Dpi.S(120), statusRight - _statusLabel.Left);
-            }
-
-            if (_updateLink != null && _upgradeBtn != null)
-            {
-                _updateLink.Location = new Point(_topBar.Width - Dpi.S(16) - _updateLink.Width, Dpi.S(22));
-
-                // Keep the upgrade button clear of the update link on narrow windows.
-                int rightEdge = _updateLink.Visible ? _updateLink.Left - Dpi.S(12) : _topBar.Width - Dpi.S(16);
-                _upgradeBtn.Left = Math.Max(_wingetBadge.Right + Dpi.S(12),
-                                            Math.Min(Dpi.S(700), rightEdge - _upgradeBtn.Width));
-            }
+            // Keep the upgrade button clear of the update link on narrow windows.
+            _updateLink.Location = new Point(w - Dpi.S(16) - _updateLink.Width, Dpi.S(22));
+            int rightEdge = _updateLink.Visible ? _updateLink.Left - Dpi.S(12) : w - Dpi.S(16);
+            _upgradeBtn.Left = Math.Max(_wingetBadge.Right + Dpi.S(12),
+                                        Math.Min(Dpi.S(700), rightEdge - _upgradeBtn.Width));
         }
 
         // ── Top bar ───────────────────────────────────────────────────────────
@@ -792,23 +761,15 @@ namespace CornDownloader
             });
             UpdateWingetBadge();
 
-            _upgradeBtn = new Button
-            {
-                Text      = "⬆  UPDATES AVAILABLE",
-                AutoSize  = true,
-                BackColor = Theme.METEOR,
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Visible   = false,
-                Cursor    = Cursors.Hand
-            };
+            _upgradeBtn = Theme.FlatButton("", Theme.METEOR, Color.White);   // text: RefreshUpgradeButton
+            _upgradeBtn.AutoSize = true;
+            _upgradeBtn.Visible  = false;
             _dpi.Add(() =>
             {
                 _upgradeBtn.Font     = Theme.Font(Theme.MonoFont, 7.5f, FontStyle.Bold);
                 _upgradeBtn.Location = new Point(Dpi.S(700), Dpi.S(14));
                 _upgradeBtn.Height   = Dpi.S(30);
             });
-            _upgradeBtn.FlatAppearance.BorderSize = 0;
             _upgradeBtn.Click += OnUpgradeClicked;
 
             _updateLink = new LinkLabel
@@ -823,24 +784,17 @@ namespace CornDownloader
             };
             // Positioned by LayoutPanels; an Anchor here fought it on every resize.
             _dpi.Add(() => _updateLink.Font = Theme.Font(Theme.MonoFont, 7.5f, FontStyle.Bold));
-            _updateLink.LinkClicked += (s, e) =>
-            {
-                if (_updateLink.Tag is string url)
-                    try { Process.Start(new ProcessStartInfo(url) { UseShellExecute = true }); }
-                    catch (Exception ex) { SessionLog.Write("UPDATE-OPEN", ex); }
-            };
+            _updateLink.LinkClicked += (s, e) => OpenInShell((string)_updateLink.Tag, "UPDATE-OPEN");
 
             _topBar.Controls.AddRange(new Control[] { accentBar, titleLbl, _searchBox, _wingetBadge, _upgradeBtn, _updateLink });
         }
 
         private void UpdateWingetBadge()
         {
-            if (!_dm.WingetDetected)
-            { _wingetBadge.Text = "⏳  detecting winget..."; _wingetBadge.ForeColor = Theme.TEXT_SEC; }
-            else if (_dm.WingetAvailable)
-            { _wingetBadge.Text = "✦  winget detected"; _wingetBadge.ForeColor = Theme.SUCCESS; }
-            else
-            { _wingetBadge.Text = "⚠  winget not found — direct URLs only"; _wingetBadge.ForeColor = Theme.METEOR; }
+            (_wingetBadge.Text, _wingetBadge.ForeColor) =
+                !_dm.WingetDetected ? ("⏳  detecting winget...", Theme.TEXT_SEC) :
+                _dm.WingetAvailable ? ("✦  winget detected", Theme.SUCCESS) :
+                                      ("⚠  winget not found — direct URLs only", Theme.METEOR);
         }
 
         // ── Sidebar ───────────────────────────────────────────────────────────
@@ -869,39 +823,23 @@ namespace CornDownloader
             });
             _sidebar.Controls.Add(sideHeader);
 
-            var catBtns = new List<Button>();
-            foreach (var cat in _categories)
-            {
-                var btn = CreateSidebarBtn(cat);
-                catBtns.Add(btn);
-                _sidebar.Controls.Add(btn);
-            }
+            foreach (var cat in _categories) _sidebar.Controls.Add(CreateSidebarBtn(cat));
+            RefreshSidebarButtons();
 
             var divider  = new Panel { BackColor = Theme.BORDER };
             _sidebar.Controls.Add(divider);
 
-            var selAll = CreateSmallBtn("✦ ALL", Theme.ACCENT);
-            selAll.ForeColor = Theme.ACCENT_TEXT;
-            selAll.Click    += (s, e) => SetAllInView(true);
+            var selAll = Theme.FlatButton("✦ ALL", Theme.ACCENT, Theme.ACCENT_TEXT);
+            selAll.Click += (s, e) => SetAllInView(true);
 
-            var deselAll = CreateSmallBtn("✗ NONE", Theme.SURFACE2);
-            deselAll.ForeColor = Theme.TEXT_SEC;
-            deselAll.Click    += (s, e) => SetAllInView(false);
+            var deselAll = Theme.FlatButton("✗ NONE", Theme.SURFACE2, Theme.TEXT_SEC);
+            deselAll.Click += (s, e) => SetAllInView(false);
 
-            var recBtn = new Button
+            var recBtn = Theme.FlatButton("★  RECOMMENDED", Theme.ACCENT, Theme.ACCENT_TEXT);
+            recBtn.Click += (s, e) => BulkSelect(() =>
             {
-                Text      = "★  RECOMMENDED",
-                BackColor = Theme.ACCENT,
-                ForeColor = Theme.ACCENT_TEXT,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
-            recBtn.FlatAppearance.BorderSize = 0;
-            recBtn.Click += (s, e) =>
-            {
-                foreach (var kv in _tiles) kv.Value.IsChecked = kv.Key.IsRecommended;
-                UpdateSelectionCount();
-            };
+                foreach (var (app, tile) in _tiles) tile.IsChecked = app.IsRecommended;
+            });
 
             var exportBtn = CreateGhostBtn("⬆ EXPORT", Theme.ACCENT, 92);
             exportBtn.Click += (s, e) => ExportSelections();
@@ -922,7 +860,7 @@ namespace CornDownloader
             _dpi.Add(() =>
             {
                 int y = Dpi.S(34);
-                foreach (var btn in catBtns)
+                foreach (var btn in _sidebarBtns.Values)
                 {
                     btn.SetBounds(Dpi.S(8), y, Dpi.S(194), Dpi.S(32));
                     y += Dpi.S(38);
@@ -933,7 +871,7 @@ namespace CornDownloader
                 selAll.SetBounds(Dpi.S(8), y + Dpi.S(6), Dpi.S(92), Dpi.S(28));
                 deselAll.SetBounds(Dpi.S(106), y + Dpi.S(6), Dpi.S(96), Dpi.S(28));
                 recBtn.SetBounds(Dpi.S(8), y + Dpi.S(42), Dpi.S(194), Dpi.S(32));
-                recBtn.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
+                selAll.Font = deselAll.Font = recBtn.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
                 exportBtn.Location = new Point(Dpi.S(8), y + Dpi.S(82));
                 importBtn.Location = new Point(Dpi.S(106), y + Dpi.S(82));
                 _scanStatusLabel.Font = Theme.Font(Theme.MonoFont, 7f);
@@ -947,16 +885,7 @@ namespace CornDownloader
         // width/height are logical (96-DPI) pixels; scaled now and on every DPI change.
         private Button CreateGhostBtn(string text, Color fg, int width, int height = 26)
         {
-            var btn = new Button
-            {
-                Text      = text,
-                BackColor = Theme.SURFACE2,
-                ForeColor = fg,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
-            btn.FlatAppearance.BorderColor = Theme.BORDER2;
-            btn.FlatAppearance.BorderSize  = 1;
+            var btn = Theme.FlatButton(text, Theme.SURFACE2, fg, Theme.BORDER2);
             _dpi.Add(() =>
             {
                 btn.Size = new Size(Dpi.S(width), Dpi.S(height));
@@ -967,31 +896,16 @@ namespace CornDownloader
 
         private Button CreateSidebarBtn(string category)
         {
-            string emoji   = category == "All" ? "✦" : CategoryEmoji(category);
-            string display = CategoryLabel(category);
-
-            int total = category == "All" ? AppCatalog.All.Count : AppCatalog.All.Count(a => a.Category == category);
-
-            bool active = _activeCategory == category;
-            var btn = new Button
-            {
-                Text          = $"  {emoji}  {display}",
-                TextAlign     = ContentAlignment.MiddleLeft,
-                FlatStyle     = FlatStyle.Flat,
-                BackColor     = active ? Color.FromArgb(40, Theme.ACCENT) : Color.Transparent,
-                ForeColor     = active ? Theme.ACCENT : Theme.TEXT_SEC,
-                AutoEllipsis  = true,
-                AutoSize      = false,
-                UseMnemonic   = false,   // "MEDIA & ENTERTAIN." rendered as "MEDIA  ENTERTAIN." with an underlined E
-                Cursor        = Cursors.Hand
-            };
-            btn.FlatAppearance.BorderSize         = 0;
-            btn.FlatAppearance.BorderColor        = active ? Theme.ACCENT : Color.FromArgb(1, Theme.BG);
+            string emoji = category == "All" ? "✦" : CategoryEmoji(category);
+            var btn = Theme.FlatButton($"  {emoji}  {CategoryLabel(category)}", Color.Transparent, Theme.TEXT_SEC);
+            btn.TextAlign    = ContentAlignment.MiddleLeft;
+            btn.AutoEllipsis = true;
+            btn.UseMnemonic  = false;   // "MEDIA & ENT." would render as "MEDIA  ENT." with an underlined E
             btn.FlatAppearance.MouseOverBackColor = Color.FromArgb(20, Theme.ACCENT);
 
             var badge = new Label
             {
-                Text      = total.ToString(),
+                Text      = _categoryTotals[category].ToString(),
                 AutoSize  = false,
                 ForeColor = Theme.MUTED,
                 BackColor = Color.Transparent,
@@ -1040,42 +954,22 @@ namespace CornDownloader
 
         private void UpdateSidebarCounts()
         {
-            foreach (var kv in _sidebarBtns)
+            var selected = _tiles.Where(kv => kv.Value.IsChecked).GroupBy(kv => kv.Key.Category).ToDictionary(g => g.Key, g => g.Count());
+            selected["All"] = selected.Values.Sum();
+            foreach (var (cat, btn) in _sidebarBtns)
             {
-                string cat   = kv.Key;
-                var    btn   = kv.Value;
-                int    total = cat == "All" ? AppCatalog.All.Count : AppCatalog.All.Count(a => a.Category == cat);
-                int    sel   = _tiles.Count(t => (cat == "All" || t.Key.Category == cat) && t.Value.IsChecked);
-
-                if (btn.Controls.Count > 0 && btn.Controls[0] is Label badge)
-                {
-                    badge.Text      = sel > 0 ? $"{sel}/{total}" : total.ToString();
-                    badge.ForeColor = sel > 0 ? Theme.ACCENT : Theme.MUTED;
-                }
+                int sel   = selected.GetValueOrDefault(cat), total = _categoryTotals[cat];
+                var badge = btn.Controls[0];
+                badge.Text      = sel > 0 ? $"{sel}/{total}" : total.ToString();
+                badge.ForeColor = sel > 0 ? Theme.ACCENT : Theme.MUTED;
             }
-        }
-
-        private Button CreateSmallBtn(string text, Color bg)
-        {
-            var btn = new Button
-            {
-                Text      = text,
-                BackColor = bg,
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
-            btn.FlatAppearance.BorderSize = 0;
-            _dpi.Add(() => btn.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold));
-            return btn;
         }
 
         private void RefreshSidebarButtons()
         {
-            foreach (var kv in _sidebarBtns)
+            foreach (var (cat, btn) in _sidebarBtns)
             {
-                bool active = kv.Key == _activeCategory;
-                var  btn    = kv.Value;
+                bool active = cat == _activeCategory;
                 btn.BackColor = active ? Color.FromArgb(40, Theme.ACCENT) : Color.Transparent;
                 btn.ForeColor = active ? Theme.ACCENT : Theme.TEXT_SEC;
                 btn.Font      = Theme.Font(Theme.MonoFont, 7f, active ? FontStyle.Bold : FontStyle.Regular);
@@ -1083,7 +977,6 @@ namespace CornDownloader
             }
         }
 
-        // ── App grid ──────────────────────────────────────────────────────────
         // ── Presets + show-filter strip (top of the main area) ───────────────
 
         private void BuildFilterBar()
@@ -1148,7 +1041,7 @@ namespace CornDownloader
                 if (preset.IsUser)
                 {
                     var cms = new ContextMenuStrip();
-                    cms.Items.Add("Open presets folder", null, (s, e) => OpenPresetsFolder());
+                    cms.Items.Add("Open presets folder", null, (s, e) => OpenAppFolder(AppPaths.PresetsDir));
                     btn.ContextMenuStrip = cms;
                     btn.Disposed += (s, e) => cms.Dispose();
                 }
@@ -1196,20 +1089,11 @@ namespace CornDownloader
 
         private Button MakeChip(string text, Color fg)
         {
-            var btn = new Button
-            {
-                Text         = text,
-                AutoSize     = true,
-                AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                FlatStyle    = FlatStyle.Flat,
-                BackColor    = Theme.SURFACE2,
-                ForeColor    = fg,
-                Cursor       = Cursors.Hand,
-                UseMnemonic  = false,
-                TabStop      = false
-            };
-            btn.FlatAppearance.BorderColor        = Theme.BORDER2;
-            btn.FlatAppearance.BorderSize         = 1;
+            var btn = Theme.FlatButton(text, Theme.SURFACE2, fg, Theme.BORDER2);
+            btn.AutoSize     = true;
+            btn.AutoSizeMode = AutoSizeMode.GrowAndShrink;
+            btn.UseMnemonic  = false;
+            btn.TabStop      = false;
             btn.FlatAppearance.MouseOverBackColor = Theme.CARD_HOVER;
             ApplyChipMetrics(btn);
             return btn;
@@ -1241,10 +1125,8 @@ namespace CornDownloader
         private void RefreshFilterChips()
         {
             if (_chipBtns.Count == 0) return;
-            int total     = AppCatalog.All.Count;
-            int installed = AppCatalog.All.Count(IsInstalled);
-            int updates   = AppCatalog.All.Count(HasUpdate);
-            int selected  = _tiles.Values.Count(t => t.IsChecked);
+            int total    = AppCatalog.All.Count, installed = _installed.Count, updates = _updatable.Count;
+            int selected = _tiles.Values.Count(t => t.IsChecked);
             string Pending(bool done, int n) => done ? n.ToString() : "…";
 
             var labels = new Dictionary<string, string>
@@ -1255,20 +1137,19 @@ namespace CornDownloader
                 ["NotInstalled"] = $"○ NOT INSTALLED {Pending(_installedScanDone, total - installed)}",
                 ["Selected"]     = $"☑ SELECTED {selected}",
             };
-            foreach (var kv in _chipBtns)
+            foreach (var (key, btn) in _chipBtns)
             {
-                bool active = kv.Key == _statusFilter;
-                var  btn    = kv.Value;
-                if (btn.Text != labels[kv.Key]) btn.Text = labels[kv.Key];
+                bool active = key == _statusFilter;
+                btn.Text      = labels[key];
                 btn.BackColor = active ? Theme.ACCENT_GLOW : Theme.SURFACE2;
-                btn.ForeColor = active ? Theme.ACCENT : kv.Key == "Updates" && updates > 0 ? Theme.METEOR : Theme.TEXT_SEC;
+                btn.ForeColor = active ? Theme.ACCENT : key == "Updates" && updates > 0 ? Theme.METEOR : Theme.TEXT_SEC;
                 btn.FlatAppearance.BorderColor = active ? Theme.ACCENT : Theme.BORDER2;
             }
         }
 
         private void SaveSelectionAsPreset()
         {
-            var selected = _tiles.Where(kv => kv.Value.IsChecked).Select(kv => kv.Key).ToList();
+            var selected = SelectedApps();
             if (selected.Count == 0)
             {
                 _statusLabel.Text = "✘ Select some apps first, then save them as a preset.";
@@ -1290,33 +1171,28 @@ namespace CornDownloader
             try
             {
                 string name = Path.GetFileNameWithoutExtension(dlg.FileName);
-                var pack = new SelectionPack
-                {
-                    CreatedAt = DateTime.Now.ToString("O"),
-                    Apps      = selected.Select(a => new PackedApp { Id = a.Id, Name = a.Name, PinnedVersion = a.PinnedVersion }).ToList()
-                };
                 // Always lands in the presets folder (that's what the strip reads), whatever
                 // folder the dialog was browsed to.
-                string path = Presets.Save(name, pack);
+                string path = Presets.Save(name, BuildPack(selected));
                 RebuildPresetRow();
                 _statusLabel.Text = $"✔ Saved preset \"{name}\" ({selected.Count} apps).";
                 Log($"[PRESET] saved {selected.Count} app(s) → {path}");
             }
-            catch (Exception ex)
-            {
-                SessionLog.Write("PRESET-SAVE", ex);
-                MessageBox.Show(this, $"Couldn't save the preset:\n{ex.Message}", "Error", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
+            catch (Exception ex) { ShowError("Couldn't save the preset", "PRESET-SAVE", ex); }
         }
 
-        private void OpenPresetsFolder()
+        private static void OpenInShell(string target, string tag)
         {
-            try
-            {
-                Directory.CreateDirectory(AppPaths.PresetsDir);
-                Process.Start(new ProcessStartInfo(AppPaths.PresetsDir) { UseShellExecute = true })?.Dispose();
-            }
-            catch (Exception ex) { SessionLog.Write("PRESETS", ex); }
+            try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
+            catch (Exception ex) { SessionLog.Write(tag, ex); }
+        }
+
+        // One of the app's own folders, created if it isn't there yet.
+        private static void OpenAppFolder(string dir)
+        {
+            try { Directory.CreateDirectory(dir); }
+            catch (Exception ex) { SessionLog.Write("OPEN-FOLDER", ex); }
+            OpenInShell(dir, "OPEN-FOLDER");
         }
 
         private void BuildMainArea()
@@ -1363,19 +1239,17 @@ namespace CornDownloader
                 ? AppCatalog.All
                 : AppCatalog.All.Where(a => a.Category == category);
 
-            string search = _searchBox?.Text?.Trim() ?? "";
+            string search = _searchBox.Text.Trim();
             if (search.Length > 0)
-                apps = apps.Where(a => (a.Name ?? "").Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                                       (a.Description ?? "").Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                                       (a.WingetId ?? "").Contains(search, StringComparison.OrdinalIgnoreCase) ||
-                                       (a.Category ?? "").Contains(search, StringComparison.OrdinalIgnoreCase));
+                apps = apps.Where(a => new[] { a.Name, a.Description, a.WingetId, a.Category }
+                    .Any(text => text?.Contains(search, StringComparison.OrdinalIgnoreCase) == true));
 
             apps = _statusFilter switch
             {
                 "Installed"    => apps.Where(IsInstalled),
                 "Updates"      => apps.Where(HasUpdate),
                 "NotInstalled" => apps.Where(a => !IsInstalled(a)),
-                "Selected"     => apps.Where(a => _tiles.TryGetValue(a, out var t) && t.IsChecked),
+                "Selected"     => apps.Where(a => _tiles[a].IsChecked),
                 _              => apps
             };
 
@@ -1405,10 +1279,9 @@ namespace CornDownloader
                 {
                     if (!_tiles.TryGetValue(app, out var tile))
                     {
-                        tile = new AppTile(app, _dm, _sharedTileTip) { IsChecked = false };
+                        tile = new AppTile(app, _dm, _sharedTileTip);
                         tile.CheckedChanged += (s, e) => UpdateSelectionCount();
-                        var entry = app;   // capture per tile
-                        tile.UninstallRequested += (s, e) => OnUninstallRequested(entry, (AppTile)s);
+                        tile.UninstallRequested += (s, e) => OnUninstallRequested(app, (AppTile)s);
                         _tiles[app] = tile;
                     }
                     _appGrid.Controls.Add(tile);
@@ -1418,13 +1291,13 @@ namespace CornDownloader
             _appGrid.ResumeLayout(true);
         }
 
-        private bool IsInstalled(AppEntry a) => _installedCache.TryGetValue(a, out bool v) && v;
-        private bool HasUpdate(AppEntry a)   => _upgradeCache.TryGetValue(a, out bool v) && v;
+        private bool IsInstalled(AppEntry a) => _installed.Contains(a);
+        private bool HasUpdate(AppEntry a)   => _updatable.Contains(a);
 
         // Short upper-case name for the sidebar and tile badges, where the full one doesn't fit.
         internal static string CategoryLabel(string cat) => cat switch
         {
-            "Media & Entertainment"    => "MEDIA & ENTERTAIN.",
+            "Media & Entertainment"    => "MEDIA & ENT.",
             "Utilities & System Tools" => "UTILITIES & SYS.",
             "Security & Privacy"       => "SECURITY & PRIV.",
             _                          => cat.ToUpperInvariant()
@@ -1444,9 +1317,16 @@ namespace CornDownloader
         };
 
         // Acts on the tiles in the current category/search view only (CLEAR clears everything).
-        private void SetAllInView(bool check)
+        private void SetAllInView(bool check) =>
+            BulkSelect(() => { foreach (var tile in _appGrid.Controls.OfType<AppTile>()) tile.IsChecked = check; });
+
+        // Each tile change recounts everything and redraws the taskbar badge, so for many
+        // tiles at once hold that back and do it a single time at the end.
+        private void BulkSelect(Action change)
         {
-            foreach (var tile in _appGrid.Controls.OfType<AppTile>()) tile.IsChecked = check;
+            _bulkSelecting = true;
+            try { change(); }
+            finally { _bulkSelecting = false; }
             UpdateSelectionCount();
         }
 
@@ -1486,20 +1366,15 @@ namespace CornDownloader
             openFolderBtn.Click += (s, e) =>
             {
                 string dir = _folderBox.Text.Trim();
-                try
-                {
-                    if (!Directory.Exists(dir)) { _statusLabel.Text = "✘ That folder doesn't exist yet."; return; }
-                    Process.Start(new ProcessStartInfo(dir) { UseShellExecute = true })?.Dispose();
-                }
-                catch (Exception ex) { SessionLog.Write("OPEN-FOLDER", ex); }
+                if (Directory.Exists(dir)) OpenInShell(dir, "OPEN-FOLDER");
+                else _statusLabel.Text = "✘ That folder doesn't exist yet.";
             };
 
             _preferWingetChk = new CheckBox
             {
                 Text      = "prefer winget",
                 ForeColor = Theme.MUTED,
-                Checked   = _dm.WingetAvailable,
-                Enabled   = _dm.WingetAvailable,
+                Enabled   = false,   // until winget is detected
                 AutoSize  = true
             };
 
@@ -1542,43 +1417,14 @@ namespace CornDownloader
                 _selectionCountLabel.Location = new Point(_overallProgress.Right + Dpi.S(14), Dpi.S(46));
             });
 
-            _clearBtn = new Button
-            {
-                Text      = "✗ CLEAR",
-                BackColor = Theme.SURFACE2,
-                ForeColor = Theme.TEXT_SEC,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
-            _clearBtn.FlatAppearance.BorderColor = Theme.BORDER2;
-            _clearBtn.FlatAppearance.BorderSize  = 1;
-            _clearBtn.Click += (s, e) =>
-            {
-                foreach (var tile in _tiles.Values) tile.IsChecked = false;
-                UpdateSelectionCount();
-            };
+            _clearBtn = Theme.FlatButton("✗ CLEAR", Theme.SURFACE2, Theme.TEXT_SEC, Theme.BORDER2);
+            _clearBtn.Click += (s, e) => BulkSelect(() => { foreach (var tile in _tiles.Values) tile.IsChecked = false; });
 
-            _installBtn = new Button
-            {
-                Text      = "⬇  INSTALL",
-                BackColor = Theme.ACCENT,
-                ForeColor = Theme.ACCENT_TEXT,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
-            _installBtn.FlatAppearance.BorderSize = 0;
+            _installBtn = Theme.FlatButton("⬇  INSTALL", Theme.ACCENT, Theme.ACCENT_TEXT);
             _installBtn.Click += OnInstallClicked;
 
-            _cancelBtn = new Button
-            {
-                Text      = "✗ CANCEL",
-                BackColor = Theme.DANGER,
-                ForeColor = Color.White,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand,
-                Visible   = false
-            };
-            _cancelBtn.FlatAppearance.BorderSize = 0;
+            _cancelBtn = Theme.FlatButton("✗ CANCEL", Theme.DANGER, Color.White);
+            _cancelBtn.Visible = false;
             _cancelBtn.Click += (s, e) =>
             {
                 _cancelBtn.Enabled = false;   // one click is enough; re-enabled by SetInstallingUi
@@ -1586,14 +1432,8 @@ namespace CornDownloader
                 _cts?.Cancel();               // last: it may report that the installer can't be stopped
             };
 
-            _logToggle = new Button
-            {
-                Text      = "// LOG",
-                BackColor = Color.Transparent,
-                ForeColor = Theme.MUTED,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
+            _logToggle = Theme.FlatButton("// LOG", Color.Transparent, Theme.MUTED, Theme.BORDER);
+            _logToggle.Click += (s, e) => ToggleLog();
             _dpi.Add(() =>
             {
                 _clearBtn.Size   = new Size(Dpi.S(100), Dpi.S(36));
@@ -1605,9 +1445,6 @@ namespace CornDownloader
                 _logToggle.Size  = new Size(Dpi.S(65), Dpi.S(24));
                 _logToggle.Font  = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
             });
-            _logToggle.FlatAppearance.BorderColor = Theme.BORDER;
-            _logToggle.FlatAppearance.BorderSize  = 1;
-            _logToggle.Click += (s, e) => ToggleLog();
 
             _bottomBar.Controls.AddRange(new Control[] {
                 folderLbl, _folderBox, browseBtn, openFolderBtn, _preferWingetChk,
@@ -1628,25 +1465,11 @@ namespace CornDownloader
 
             _logPanel = new Panel { BackColor = Theme.BG, Visible = false };
 
-            _logClose = new Button
-            {
-                Text      = "✗ CLOSE",
-                BackColor = Color.Transparent,
-                ForeColor = Theme.MUTED,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
-            _logClose.FlatAppearance.BorderSize = 0;
+            _logClose = Theme.FlatButton("✗ CLOSE", Color.Transparent, Theme.MUTED);
             _logClose.Click += (s, e) => ToggleLog();
 
-            var logOpenFolder = new Button
-            {
-                Text      = "📁 OPEN LOGS",
-                BackColor = Color.Transparent,
-                ForeColor = Theme.MUTED,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand
-            };
+            var logOpenFolder = Theme.FlatButton("📁 OPEN LOGS", Color.Transparent, Theme.MUTED);
+            logOpenFolder.Click += (s, e) => OpenAppFolder(AppPaths.LogsDir);
             _dpi.Add(() =>
             {
                 _logBox.Font     = Theme.Font(Theme.MonoFont, 8.5f);
@@ -1659,17 +1482,6 @@ namespace CornDownloader
                 logOpenFolder.SetBounds(Dpi.S(8), Dpi.S(4), Dpi.S(100), Dpi.S(22));
                 logOpenFolder.Font = Theme.Font(Theme.MonoFont, 7f, FontStyle.Bold);
             });
-            logOpenFolder.FlatAppearance.BorderSize = 0;
-            logOpenFolder.Click += (s, e) =>
-            {
-                try
-                {
-                    Directory.CreateDirectory(AppPaths.LogsDir);
-                    Process.Start(new ProcessStartInfo(AppPaths.LogsDir) { UseShellExecute = true });
-                }
-                catch (Exception ex) { SessionLog.Write("OPEN-LOGS", ex); }
-            };
-
             _logPanel.Controls.Add(_logBox);
             _logPanel.Controls.Add(_logClose);
             _logPanel.Controls.Add(logOpenFolder);
@@ -1690,7 +1502,7 @@ namespace CornDownloader
         {
             if (_isInstalling) return;
 
-            var selected = _tiles.Where(kv => kv.Value.IsChecked).Select(kv => kv.Key).ToList();
+            var selected = SelectedApps();
             if (selected.Count == 0)
             {
                 MessageBox.Show("Please select at least one app to install.", "Nothing selected",
@@ -1711,54 +1523,18 @@ namespace CornDownloader
                 }
             }
 
-            _isInstalling = true;   // claim the slot before the first await so a second click can't start another batch
-            _installBtn.Enabled = false;
-            if (_upgradeBtn != null) _upgradeBtn.Enabled = false;
-            if (_wingetDetectTask != null && !_wingetDetectTask.IsCompleted)
+            if (!await BeginBatchAsync()) return;
+            bool preferWinget = _preferWingetChk.Checked;   // only valid once winget detection is done
+
+            for (string verb = "Installing"; ; verb = "Retrying")
             {
-                _statusLabel.Text = "⏳ Waiting for winget detection...";
-                try { await _wingetDetectTask; } catch (Exception ex) { SessionLog.Write("WINGET-DETECT", ex); }
-            }
-            // Read after detection: until then the checkbox is disabled and unticked.
-            bool preferWinget = _preferWingetChk.Checked;
-            await WaitForBackgroundScanAsync();
-            if (_closing || IsDisposed) return;
+                var results = await RunBatchAsync(verb, "Done", selected.Count, token =>
+                    _dm.InstallAllAsync(selected, folder, preferWinget, OnAppProgress, OnOverallProgress, token));
+                if (results == null) return;
 
-            try
-            {
-                _cts = new CancellationTokenSource();
-                var token = _cts.Token;
-                SetInstallingUi(true, "⏳ Installing...", selected.Count);
-                Log($"[START] Installing {selected.Count} app(s) — {DateTime.Now:HH:mm:ss}");
-
-                var results = await _dm.InstallAllAsync(selected, folder, preferWinget, OnAppProgress, OnOverallProgress, token);
-                SetInstallingUi(false, "⬇  INSTALL", 0);
-                ReportBatch(results, selected.Count);
-
-                if (token.IsCancellationRequested || _closing) return;
-
-                var pendingResults = results;
-                while (!_closing)
-                {
-                    using var summary = new SummaryForm(pendingResults);
-                    var dr = summary.ShowDialog(this);
-                    if (dr != DialogResult.Retry || summary.FailedResults.Count == 0) break;
-
-                    var retryApps = summary.FailedResults.Select(r => r.App).ToList();
-                    Log($"[RETRY] Retrying {retryApps.Count} failed app(s)...");
-
-                    _cts = new CancellationTokenSource();
-                    SetInstallingUi(true, "⏳ Retrying...", retryApps.Count);
-                    pendingResults = await _dm.InstallAllAsync(retryApps, folder, preferWinget, OnAppProgress, OnOverallProgress, _cts.Token);
-                    SetInstallingUi(false, "⬇  INSTALL", 0);
-                    ReportBatch(pendingResults, retryApps.Count);
-                }
-            }
-            catch (Exception ex)
-            {
-                SessionLog.Write("INSTALL", ex);
-                Log($"[INSTALL] aborted: {ex.Message}");
-                if (!_closing) SetInstallingUi(false, "⬇  INSTALL", 0);   // never leave the UI locked in "installing"
+                using var summary = new SummaryForm(results);
+                if (summary.ShowDialog(this) != DialogResult.Retry) return;
+                selected = summary.FailedResults.Select(r => r.App).ToList();
             }
         }
 
@@ -1769,20 +1545,20 @@ namespace CornDownloader
             _installBtn.Text    = installBtnText;
             _cancelBtn.Visible  = installing;
             _cancelBtn.Enabled  = true;
-            if (_upgradeBtn != null) _upgradeBtn.Enabled = !installing && _upgradeCache.Values.Any(v => v);
+            _upgradeBtn.Enabled = !installing && _updatable.Count > 0;
             if (installing) { _overallProgress.Value = 0; _overallProgress.Maximum = Math.Max(1, max); }
             else            { _cts?.Dispose(); _cts = null; }
             TaskbarBadge.SetProgress(IsHandleCreated ? Handle : IntPtr.Zero, installing ? 0 : -1, Math.Max(1, max));
         }
 
-        private void ReportBatch(List<InstallResult> results, int attempted)
+        private void ReportBatch(List<InstallResult> results, int attempted, string doneText)
         {
             int ok      = results.Count(r => r.Status == InstallStatus.Success);
             int fail    = results.Count(r => r.Status == InstallStatus.Failed);
             int skipped = results.Count(r => r.Status == InstallStatus.Skipped);
             bool reboot = results.Any(r => r.RebootRequired);
 
-            string doneMsg = $"Done — {ok} succeeded, {fail} failed";
+            string doneMsg = $"{doneText} — {ok} succeeded, {fail} failed";
             if (skipped > 0) doneMsg += $", {skipped} skipped";
             if (reboot)      doneMsg += " — restart required";
             _statusLabel.Text = doneMsg + ".";
@@ -1791,28 +1567,20 @@ namespace CornDownloader
 
         private void OnAppProgress(AppEntry app, InstallStatus status, string msg) => Ui(() =>
         {
-            if (_tiles.TryGetValue(app, out var tile))
+            var tile = _tiles[app];
+            tile.SetStatus(status);
+            tile.AppendLog(msg);
+            if (status == InstallStatus.Success)
             {
-                tile.SetStatus(status);
-                tile.AppendLog(msg);
-                if (status == InstallStatus.Success)
-                {
-                    // Reflect the install straight away instead of waiting for the next launch's scan.
-                    _installedCache[app] = true;
-                    tile.SetInstalled(true);
-                    if (_installedScanDone) UpdateInstalledSummary();
-                    RefreshFilterChips();
-                    if (_upgradeCache.TryGetValue(app, out bool had) && had)
-                    {
-                        _upgradeCache[app] = false;   // a fresh install is the latest version
-                        tile.SetHasUpdate(false);
-                        RefreshUpgradeButton();
-                    }
-                }
-                int pct = ParsePercent(msg);
-                if (pct >= 0 && (status == InstallStatus.Installing || status == InstallStatus.Downloading))
-                    tile.SetProgress(pct);
+                // Reflect the result straight away instead of waiting for the next launch's scan.
+                _installed.Add(app);
+                tile.SetInstalled(true);
+                if (_installedScanDone) UpdateInstalledSummary();
+                if (_updatable.Remove(app)) RefreshUpgradeButton();   // now on the latest version
+                else RefreshFilterChips();
             }
+            else if (status is InstallStatus.Installing or InstallStatus.Downloading && ParsePercent(msg) is >= 0 and var pct)
+                tile.SetProgress(pct);
             _statusLabel.Text = $"{app.Name}: {msg}";
             Log($"[{app.Name}] {msg}");
         });
@@ -1825,9 +1593,9 @@ namespace CornDownloader
 
         private void UpdateSelectionCount()
         {
+            if (_bulkSelecting) return;
             int count = _tiles.Values.Count(t => t.IsChecked);
-            if (_selectionCountLabel != null)
-                _selectionCountLabel.Text = count == 0 ? "no apps selected" : $"{count} app{(count == 1 ? "" : "s")} selected";
+            _selectionCountLabel.Text = count == 0 ? "no apps selected" : $"{count} app{(count == 1 ? "" : "s")} selected";
             UpdateSidebarCounts();
             RefreshFilterChips();
 

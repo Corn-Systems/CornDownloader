@@ -28,7 +28,6 @@ namespace CornDownloader
         public bool   ShowHelp     { get; private set; }
         public string Error        { get; private set; }
 
-        public bool Headless => Silent;
         public bool HasSelection => PackPath != null || AppIds.Count > 0;
 
         public static CliOptions Parse(string[] args)
@@ -55,7 +54,7 @@ namespace CornDownloader
                         if (list != null) o.AppIds.AddRange(list.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
                         break;
                     case "--silent":
-                    case "--headless":     o.Silent = true; break;
+                    case "--headless":     break;   // handled above
                     case "--folder":       o.Folder = Next(a); break;
                     case "--no-winget":    o.NoWinget = true; break;
                     case "--scope":
@@ -138,8 +137,8 @@ namespace CornDownloader
             foreach (var m in missing) Out($"warn: '{m}' not in catalog — skipped");
             if (selection.Count == 0) { Out("nothing to install."); return ExitNothing; }
 
-            var dm = new DownloadManager();
-            if (opts.Scope != null) dm.WingetScope = opts.Scope;
+            var dm = new DownloadManager { WingetScope = opts.Scope ?? "auto" };
+            await dm.DetectWingetAsync();
             bool preferWinget = !opts.NoWinget;
 
             string folder = string.IsNullOrWhiteSpace(opts.Folder) ? AppPaths.DefaultDownloadFolder : opts.Folder;

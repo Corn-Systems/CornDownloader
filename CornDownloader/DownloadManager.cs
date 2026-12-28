@@ -31,12 +31,16 @@ namespace CornDownloader
         public InstallStatus Status { get; set; }
         public string Message { get; set; }
         public bool RebootRequired { get; set; }
-        public int ExitCode { get; set; }   // winget / installer exit code behind Status (0 when not applicable)
+        public int ExitCode { get; set; }   // winget exit code behind Status (0 when not applicable)
+
+        public static InstallResult Of(AppEntry app, InstallStatus status, string message) =>
+            new InstallResult { App = app, Status = status, Message = message };
     }
 
     public class DownloadManager
     {
         public bool WingetAvailable { get; private set; }
+        public bool WingetDetected  { get; private set; }   // true once DetectWingetAsync has run
 
         // "auto" | "user" | "machine" — appended as --scope when not auto.
         public string WingetScope { get; set; } = "auto";
@@ -64,28 +68,12 @@ namespace CornDownloader
             _http.DefaultRequestHeaders.UserAgent.ParseAdd(AppInfo.UserAgent);
         }
 
-        // True once winget discovery has run (sync in the constructor, or DetectWingetAsync).
-        public bool WingetDetected { get; private set; }
-
-        public DownloadManager() : this(detectWinget: true) { }
-
-        // The GUI passes false and calls DetectWingetAsync() so the window appears straight
-        // away — Resolve() runs `winget --version` for up to three candidates (20 s timeout
-        // each), which used to block the UI thread before the form was even shown.
-        public DownloadManager(bool detectWinget)
+        // Runs `winget --version` for up to three candidates (20 s timeout each), so never on
+        // the UI thread.
+        public async Task DetectWingetAsync()
         {
-            if (!detectWinget) return;
-            WingetAvailable = WingetRunner.Resolve();
+            WingetAvailable = await Task.Run(WingetRunner.Resolve);
             WingetDetected  = true;
-        }
-
-        public async Task<bool> DetectWingetAsync()
-        {
-            if (WingetDetected) return WingetAvailable;
-            bool ok = await Task.Run(() => WingetRunner.Resolve());
-            WingetAvailable = ok;
-            WingetDetected  = true;
-            return ok;
         }
 
         private string ScopeArg => WingetScope is "user" or "machine" ? $" --scope {WingetScope}" : "";
@@ -152,14 +140,12 @@ namespace CornDownloader
                     WingetRunner.ScanTimeout, null, ct);
                 if (r.TimedOut) { SessionLog.Write("[SCAN] upgrade scan timed out"); return updatable; }
 
-                var catalogIds = AppCatalog.All.Where(a => !string.IsNullOrEmpty(a.WingetId))
-                                               .Select(a => a.WingetId).ToList();
+                var catalogIds = AppCatalog.All.Where(a => a.HasWinget).Select(a => a.WingetId).ToList();
 
                 var tokens = r.Output.Split(new[] { ' ', '\t', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries);
                 var exact  = new HashSet<string>(tokens, StringComparer.OrdinalIgnoreCase);
 
-                foreach (var id in catalogIds)
-                    if (exact.Contains(id)) updatable.Add(id);
+                updatable.UnionWith(catalogIds.Where(exact.Contains));
 
                 foreach (var raw in tokens)
                 {
@@ -178,7 +164,7 @@ namespace CornDownloader
         public async Task<List<string>> GetAvailableVersionsAsync(AppEntry app, CancellationToken ct = default)
         {
             var versions = new List<string>();
-            if (!WingetAvailable || string.IsNullOrEmpty(app.WingetId)) return versions;
+            if (!WingetAvailable || !app.HasWinget) return versions;
 
             try
             {
@@ -204,7 +190,6 @@ namespace CornDownloader
 
         public async Task<InstallResult> UpgradeAsync(AppEntry app, Action<string> onProgress, CancellationToken ct = default)
         {
-            var result = new InstallResult { App = app, Status = InstallStatus.Installing };
             onProgress?.Invoke($"Upgrading {app.Name}...");
 
             // --include-unknown must match the scan: without it winget refuses to upgrade an app
@@ -213,25 +198,17 @@ namespace CornDownloader
                 $"upgrade --id {app.WingetId} --exact --include-unknown --silent --accept-source-agreements --accept-package-agreements{ScopeArg}",
                 Timeout.InfiniteTimeSpan, onProgress, ct);
 
-            Finish(result, r, $"{app.Name} upgraded successfully.");
-            if (r.ExitCode == ExitCodes.WingetUpdateNotApplicable)
-            {
-                // Fine for an install (already current), but here nothing was upgraded.
-                result.Status  = InstallStatus.Skipped;
-                result.Message = "winget found no applicable update.";
-            }
-            return result;
+            // Counts as success for an install (already current), but here nothing was upgraded.
+            return r.ExitCode == ExitCodes.WingetUpdateNotApplicable
+                ? InstallResult.Of(app, InstallStatus.Skipped, "winget found no applicable update.")
+                : ToResult(app, r, $"{app.Name} upgraded successfully.");
         }
 
         public async Task<InstallResult> UninstallAsync(AppEntry app, Action<string> onProgress, CancellationToken ct = default)
         {
-            var result = new InstallResult { App = app, Status = InstallStatus.Installing };
-            if (!WingetAvailable || string.IsNullOrEmpty(app.WingetId))
-            {
-                result.Status  = InstallStatus.Failed;
-                result.Message = "Uninstall needs winget and a winget id.";
-                return result;
-            }
+            if (!WingetAvailable || !app.HasWinget)
+                return InstallResult.Of(app, InstallStatus.Failed, "Uninstall needs winget and a winget id.");
+
             onProgress?.Invoke($"Uninstalling {app.Name}...");
 
             // --accept-package-agreements is install-only; winget rejects it on uninstall.
@@ -239,46 +216,39 @@ namespace CornDownloader
                 $"uninstall --id {app.WingetId} --exact --silent --accept-source-agreements{ScopeArg}",
                 Timeout.InfiniteTimeSpan, onProgress, ct);
 
-            if (!r.Cancelled && r.ExitCode == ExitCodes.WingetNoPackageFound)
-            {
-                // Removed outside the app since the last scan — the end state is what was asked for.
-                result.Status  = InstallStatus.Success;
-                result.Message = $"{app.Name} was already uninstalled.";
-                return result;
-            }
-            return Finish(result, r, $"{app.Name} uninstalled.");
+            // "Not found" = removed outside the app since the last scan, which is what was asked for.
+            return r.ExitCode == ExitCodes.WingetNoPackageFound
+                ? InstallResult.Of(app, InstallStatus.Success, $"{app.Name} was already uninstalled.")
+                : ToResult(app, r, $"{app.Name} uninstalled.");
         }
 
-        private async Task<InstallResult> InstallViaWinget(AppEntry app, InstallResult result, Action<string> onProgress, CancellationToken ct)
+        private async Task<InstallResult> InstallViaWinget(AppEntry app, Action<string> onProgress, CancellationToken ct)
         {
-            result.Status = InstallStatus.Installing;
             onProgress?.Invoke($"Installing {app.Name} via winget...");
 
-            var args = new StringBuilder($"install --id {app.WingetId} --exact");
-            if (!string.IsNullOrEmpty(app.PinnedVersion)) args.Append($" --version \"{app.PinnedVersion}\"");
-            args.Append(" --silent --accept-source-agreements --accept-package-agreements");
-            if (app.ForceReinstall) args.Append(" --force");
-            args.Append(ScopeArg);
+            string version = string.IsNullOrEmpty(app.PinnedVersion) ? "" : $" --version \"{app.PinnedVersion}\"";
+            string force   = app.ForceReinstall ? " --force" : "";
+            string args    = $"install --id {app.WingetId} --exact{version} --silent --accept-source-agreements --accept-package-agreements{force}{ScopeArg}";
 
-            var r = await WingetRunner.RunAsync(args.ToString(), Timeout.InfiniteTimeSpan, onProgress, ct);
+            var r = await WingetRunner.RunAsync(args, Timeout.InfiniteTimeSpan, onProgress, ct);
 
             // Something outside this app (Windows Update, another installer) holds the Windows
             // Installer lock. That usually clears within a minute — wait once and retry.
-            if (!r.Cancelled && ExitCodes.IsBusy(r.ExitCode))
+            if (ExitCodes.IsBusy(r.ExitCode))
             {
                 onProgress?.Invoke($"Another installer is running — retrying {app.Name} in {BusyRetryDelay.TotalSeconds:0}s...");
                 try { await Task.Delay(BusyRetryDelay, ct); }
-                catch (OperationCanceledException) { return Finish(result, new WingetResult { ExitCode = -1, Cancelled = true }, null); }
-                r = await WingetRunner.RunAsync(args.ToString(), Timeout.InfiniteTimeSpan, onProgress, ct);
+                catch (OperationCanceledException) { return InstallResult.Of(app, InstallStatus.Skipped, "Cancelled."); }
+                r = await WingetRunner.RunAsync(args, Timeout.InfiniteTimeSpan, onProgress, ct);
             }
-            return Finish(result, r, "Installed successfully via winget.");
+            return ToResult(app, r, "Installed successfully via winget.");
         }
 
-        private static InstallResult Finish(InstallResult result, WingetResult r, string successMsg)
+        private static InstallResult ToResult(AppEntry app, WingetResult r, string successMsg)
         {
-            if (r.Cancelled)          { result.Status = InstallStatus.Skipped; result.Message = "Cancelled."; }
-            else if (r.Succeeded)     { result.Status = InstallStatus.Success; result.Message = successMsg; }
-            else                      { result.Status = InstallStatus.Failed;  result.Message = $"winget: {ExitCodes.Describe(r.ExitCode)}"; }
+            var result = r.Cancelled ? InstallResult.Of(app, InstallStatus.Skipped, "Cancelled.")
+                       : r.Succeeded ? InstallResult.Of(app, InstallStatus.Success, successMsg)
+                       :               InstallResult.Of(app, InstallStatus.Failed, $"winget: {ExitCodes.Describe(r.ExitCode)}");
             result.RebootRequired = ExitCodes.NeedsReboot(r.ExitCode);
             result.ExitCode       = r.ExitCode;
             return result;
@@ -289,41 +259,27 @@ namespace CornDownloader
         public async Task<InstallResult> InstallAsync(
             AppEntry app, string downloadFolder, bool preferWinget, Action<string> onProgress, CancellationToken ct = default)
         {
-            var result = new InstallResult { App = app, Status = InstallStatus.Pending };
+            if (ct.IsCancellationRequested)
+                return InstallResult.Of(app, InstallStatus.Skipped, "Cancelled.");
+            if (app.IsBundled)
+                return InstallResult.Of(app, InstallStatus.Skipped, $"{app.Name} is included with {app.IsBundledWith} — install that instead.");
 
-            if (ct.IsCancellationRequested) { result.Status = InstallStatus.Skipped; result.Message = "Cancelled."; return result; }
+            if (!preferWinget || !WingetAvailable || !app.HasWinget)
+                return app.HasDirect
+                    ? await InstallViaDirectUrl(app, downloadFolder, onProgress, ct)
+                    : InstallResult.Of(app, InstallStatus.Failed, "No installation method available.");
 
-            if (!string.IsNullOrEmpty(app.IsBundledWith))
-            {
-                result.Status  = InstallStatus.Skipped;
-                result.Message = $"{app.Name} is included with {app.IsBundledWith} — install that instead.";
-                return result;
-            }
-
-            bool useWinget = preferWinget && WingetAvailable && !string.IsNullOrEmpty(app.WingetId);
-            bool hasDirect = !string.IsNullOrEmpty(app.DirectUrl) && !string.IsNullOrEmpty(app.FileName);
-
-            if (!useWinget && !hasDirect)
-            {
-                result.Status  = InstallStatus.Failed;
-                result.Message = "No installation method available.";
-                return result;
-            }
-
-            if (!useWinget)
-                return await InstallViaDirectUrl(app, downloadFolder, result, onProgress, ct);
-
-            result = await InstallViaWinget(app, result, onProgress, ct);
+            var result = await InstallViaWinget(app, onProgress, ct);
 
             // Package pulled from winget-pkgs, dead installer link or stale hash: the vendor's
             // own "latest" link usually still works, so use it instead of failing the app.
             // Not for a pinned version: the direct link would silently install latest instead.
-            if (result.Status == InstallStatus.Failed && hasDirect && string.IsNullOrEmpty(app.PinnedVersion)
+            if (result.Status == InstallStatus.Failed && app.HasDirect && string.IsNullOrEmpty(app.PinnedVersion)
                 && ExitCodes.IsWingetSourceProblem(result.ExitCode))
             {
                 SessionLog.Write($"[FALLBACK] {app.Name}: {result.Message} — trying direct download");
                 onProgress?.Invoke($"winget couldn't install {app.Name} ({ExitCodes.Describe(result.ExitCode)}) — trying direct download...");
-                result = await InstallViaDirectUrl(app, downloadFolder, new InstallResult { App = app }, onProgress, ct);
+                result = await InstallViaDirectUrl(app, downloadFolder, onProgress, ct);
             }
             return result;
         }
@@ -331,16 +287,13 @@ namespace CornDownloader
         // ── Direct URL: download (resumable, verified) + run installer ──────
 
         private async Task<InstallResult> InstallViaDirectUrl(
-            AppEntry app, string downloadFolder, InstallResult result, Action<string> onProgress, CancellationToken ct)
+            AppEntry app, string downloadFolder, Action<string> onProgress, CancellationToken ct)
         {
             string destPath = Path.Combine(downloadFolder, app.FileName);
-            string partPath = destPath + ".part";
-            bool   installed = false;
 
             try
             {
-                result.Status = InstallStatus.Downloading;
-                await DownloadWithResumeAsync(app, destPath, partPath, onProgress, ct);
+                await DownloadWithResumeAsync(app, destPath, onProgress, ct);
 
                 if (!string.IsNullOrEmpty(app.Sha256))
                 {
@@ -348,70 +301,56 @@ namespace CornDownloader
                     string actual = await ComputeSha256Async(destPath, ct);
                     if (!string.Equals(actual, app.Sha256, StringComparison.OrdinalIgnoreCase))
                     {
-                        try { File.Delete(destPath); } catch (Exception ex) { SessionLog.Write("DIRECT-CLEANUP", ex); }
+                        TryDelete(destPath, "DIRECT-CLEANUP");
                         throw new InvalidDataException($"SHA-256 mismatch — expected {app.Sha256[..Math.Min(12, app.Sha256.Length)]}…, got {actual[..12]}…. File deleted.");
                     }
                 }
 
                 onProgress?.Invoke($"Download complete. Launching installer for {app.Name}...");
-                result.Status = InstallStatus.Installing;
-
                 int exitCode = await RunInstallerAsync(app, destPath, onProgress, ct);
 
                 // Exit code first: an elevated installer can outlive Cancel and still finish.
                 if (ExitCodes.IsInstallerSuccess(exitCode))
                 {
-                    installed = true;
-                    result.Status  = InstallStatus.Success;
-                    result.RebootRequired = ExitCodes.NeedsReboot(exitCode);
-                    result.Message = result.RebootRequired ? "Installed — restart required." : "Installer ran successfully.";
+                    TryDelete(destPath, "DIRECT-CLEANUP");   // a failed installer is kept, to inspect or run by hand
+                    bool reboot = ExitCodes.NeedsReboot(exitCode);
+                    var result = InstallResult.Of(app, InstallStatus.Success, reboot ? "Installed — restart required." : "Installer ran successfully.");
+                    result.RebootRequired = reboot;
+                    return result;
                 }
-                else if (ct.IsCancellationRequested)
-                {
-                    result.Status  = InstallStatus.Skipped;
-                    result.Message = "Cancelled.";
-                }
-                else
-                {
-                    result.Status  = InstallStatus.Failed;
-                    result.Message = $"Installer: {ExitCodes.Describe(exitCode)}. File kept at {destPath}";
-                }
+                return ct.IsCancellationRequested
+                    ? InstallResult.Of(app, InstallStatus.Skipped, "Cancelled.")
+                    : InstallResult.Of(app, InstallStatus.Failed, $"Installer: {ExitCodes.Describe(exitCode)}. File kept at {destPath}");
             }
             catch (OperationCanceledException)
             {
-                result.Status  = InstallStatus.Skipped;
-                result.Message = "Cancelled (partial download kept for resume).";
+                return InstallResult.Of(app, InstallStatus.Skipped, "Cancelled (partial download kept for resume).");
             }
             catch (Win32Exception ex) when (ex.NativeErrorCode == ExitCodes.UacDeclined)
             {
-                result.Status  = InstallStatus.Failed;
-                result.Message = "UAC prompt was declined — installer not run.";
+                return InstallResult.Of(app, InstallStatus.Failed, "UAC prompt was declined — installer not run.");
             }
             catch (Exception ex)
             {
                 SessionLog.Write($"DIRECT:{app.Name}", ex);
-                result.Status  = InstallStatus.Failed;
-                result.Message = ex.Message;
+                return InstallResult.Of(app, InstallStatus.Failed, ex.Message);
             }
-            finally
-            {
-                // Only remove the installer after a successful run. Failed installs keep the
-                // file so it can be inspected or run by hand; cancelled downloads keep .part.
-                if (installed)
-                    try { if (File.Exists(destPath)) File.Delete(destPath); }
-                    catch (Exception ex) { SessionLog.Write("DIRECT-CLEANUP", ex); }
-            }
-
-            return result;
         }
 
-        private static async Task DownloadWithResumeAsync(AppEntry app, string destPath, string partPath,
+        private static void TryDelete(string path, string tag)
+        {
+            try { File.Delete(path); }   // no-op when the file isn't there
+            catch (Exception ex) { SessionLog.Write(tag, ex); }
+        }
+
+        private static async Task DownloadWithResumeAsync(AppEntry app, string destPath,
             Action<string> onProgress, CancellationToken ct)
         {
             // <file>.part.meta holds the validator (ETag / Last-Modified) of the response the
             // .part came from. It is sent back as If-Range, so if a "latest" link now points
             // at a newer build the server answers 200 and we start over instead of splicing
             // two different files together. No validator → no resume.
+            string partPath  = destPath + ".part";
             string metaPath  = partPath + ".meta";
             long   existing  = 0;
             string validator = null;
@@ -441,10 +380,11 @@ namespace CornDownloader
                 // Server ignored Range, the file changed (If-Range → 200), or the .part is stale/oversized (416) — start over.
                 SessionLog.Write($"[DL] {app.Name}: cannot resume ({(int)response.StatusCode}), restarting download");
                 existing = 0;
-                try { File.Delete(partPath); File.Delete(metaPath); } catch (Exception ex) { SessionLog.Write("DL-PART", ex); }
+                TryDelete(partPath, "DL-PART");
+                TryDelete(metaPath, "DL-PART");
                 if (response.StatusCode == HttpStatusCode.RequestedRangeNotSatisfiable)
                 {
-                    await DownloadWithResumeAsync(app, destPath, partPath, onProgress, ct);   // .part is gone, so no Range header → no loop
+                    await DownloadWithResumeAsync(app, destPath, onProgress, ct);   // .part is gone, so no Range header → no loop
                     return;
                 }
             }
@@ -493,7 +433,7 @@ namespace CornDownloader
             }
 
             File.Move(partPath, destPath, overwrite: true);
-            try { File.Delete(metaPath); } catch (Exception ex) { SessionLog.Write("DL-PART", ex); }
+            TryDelete(metaPath, "DL-PART");
         }
 
         private static void SaveValidator(HttpResponseMessage response, string metaPath)
@@ -513,24 +453,19 @@ namespace CornDownloader
 
         private static async Task<string> ComputeSha256Async(string path, CancellationToken ct)
         {
-            using var sha  = SHA256.Create();
             using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 1 << 16, useAsync: true);
-            var hash = await sha.ComputeHashAsync(file, ct);
-            return Convert.ToHexString(hash);
+            return Convert.ToHexString(await SHA256.HashDataAsync(file, ct));
         }
 
         private static async Task<int> RunInstallerAsync(AppEntry app, string destPath, Action<string> onProgress, CancellationToken ct)
         {
-            const string defaultExeSilentArgs = "/S /silent /quiet /passive /norestart";
-            string ext  = Path.GetExtension(destPath).ToLowerInvariant();
-            string args = !string.IsNullOrEmpty(app.SilentArgs) ? app.SilentArgs : defaultExeSilentArgs;
-
-            // MSI: SilentArgs (when set) replace the default UI flags — the doc comment on
-            // AppEntry.SilentArgs promised this but the value was silently ignored before.
-            string msiArgs = !string.IsNullOrEmpty(app.SilentArgs) ? app.SilentArgs : "/passive /norestart";
-            var psi = ext == ".msi"
-                ? new ProcessStartInfo("msiexec", $"/i \"{destPath}\" {msiArgs}") { UseShellExecute = true, Verb = "runas" }
-                : new ProcessStartInfo(destPath, args) { UseShellExecute = true, Verb = "runas" };
+            bool   msi    = Path.GetExtension(destPath).Equals(".msi", StringComparison.OrdinalIgnoreCase);
+            string silent = !string.IsNullOrEmpty(app.SilentArgs) ? app.SilentArgs
+                          : msi ? "/passive /norestart" : "/S /silent /quiet /passive /norestart";
+            var psi = msi ? new ProcessStartInfo("msiexec", $"/i \"{destPath}\" {silent}")
+                          : new ProcessStartInfo(destPath, silent);
+            psi.UseShellExecute = true;
+            psi.Verb            = "runas";
 
             await _installerGate.WaitAsync(ct);
             try
@@ -540,13 +475,9 @@ namespace CornDownloader
                     ?? throw new InvalidOperationException("Process.Start returned null — the installer could not be launched.");
                 using var reg = ct.Register(() =>
                 {
-                    try { if (!proc.HasExited) proc.Kill(true); }
-                    catch (Exception ex)
-                    {
-                        // The installer is elevated and this app isn't, so Windows can refuse the kill.
-                        SessionLog.Write("INSTALLER-KILL", ex);
+                    // The installer is elevated and this app isn't, so Windows can refuse the kill.
+                    if (!WingetRunner.TryKill(proc, "INSTALLER-KILL"))
                         onProgress?.Invoke($"Can't stop the {app.Name} installer (it runs as admin) — close it yourself or let it finish.");
-                    }
                 });
                 await proc.WaitForExitAsync(CancellationToken.None);
                 SessionLog.Write($"[INSTALLER] < {ExitCodes.Describe(proc.ExitCode)}");
@@ -563,53 +494,40 @@ namespace CornDownloader
             Action<int, int> onOverallProgress,
             CancellationToken ct = default)
         {
-            var results     = new List<InstallResult>();
-            var resultsLock = new object();
-            int total       = apps.Count;
-            int done        = 0;
+            var results = new List<InstallResult>();
 
             // Downloads run in parallel; winget calls and installer launches are
             // serialised inside WingetRunner / RunInstallerAsync respectively.
-            var semaphore = new SemaphoreSlim(MaxParallelDownloads, MaxParallelDownloads);
+            using var slots = new SemaphoreSlim(MaxParallelDownloads);
 
-            var tasks = apps.Select(async app =>
+            await Task.WhenAll(apps.Select(async app =>
             {
-                await semaphore.WaitAsync();
+                await slots.WaitAsync();
                 try
                 {
                     InstallResult result;
                     try
                     {
-                        if (ct.IsCancellationRequested)
-                            result = new InstallResult { App = app, Status = InstallStatus.Skipped, Message = "Cancelled." };
-                        else
-                        {
-                            onAppProgress?.Invoke(app, InstallStatus.Installing, $"Starting {app.Name}...");
-                            result = await InstallAsync(app, downloadFolder, preferWinget,
-                                msg => onAppProgress?.Invoke(app,
-                                    msg.StartsWith("Downloading", StringComparison.Ordinal) || msg.StartsWith("Resuming", StringComparison.Ordinal)
-                                        ? InstallStatus.Downloading : InstallStatus.Installing, msg), ct);
-                        }
-                    }
-                    catch (OperationCanceledException)
-                    {
-                        result = new InstallResult { App = app, Status = InstallStatus.Skipped, Message = "Cancelled." };
+                        if (!ct.IsCancellationRequested) onAppProgress?.Invoke(app, InstallStatus.Installing, $"Starting {app.Name}...");
+                        result = await InstallAsync(app, downloadFolder, preferWinget,
+                            msg => onAppProgress?.Invoke(app,
+                                msg.StartsWith("Downloading", StringComparison.Ordinal) || msg.StartsWith("Resuming", StringComparison.Ordinal)
+                                    ? InstallStatus.Downloading : InstallStatus.Installing, msg), ct);
                     }
                     catch (Exception ex)
                     {
                         // One app blowing up must not lose every other result or leave the UI stuck "installing".
                         SessionLog.Write($"INSTALL:{app.Name}", ex);
-                        result = new InstallResult { App = app, Status = InstallStatus.Failed, Message = ex.Message };
+                        result = InstallResult.Of(app, InstallStatus.Failed, ex.Message);
                     }
 
-                    lock (resultsLock) { results.Add(result); done++; }
-                    onOverallProgress?.Invoke(done, total);
+                    int done;
+                    lock (results) { results.Add(result); done = results.Count; }
+                    onOverallProgress?.Invoke(done, apps.Count);
                     onAppProgress?.Invoke(app, result.Status, result.Message);
                 }
-                finally { semaphore.Release(); }
-            });
-
-            await Task.WhenAll(tasks);
+                finally { slots.Release(); }
+            }));
             return results;
         }
     }

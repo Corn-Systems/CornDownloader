@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Drawing;
+using System.Linq;
 using System.Windows.Forms;
 using CornSystems;
 
@@ -15,23 +16,20 @@ namespace CornDownloader
         private bool   _logExpanded;
         private bool   _forceReinstall;
 
-        private readonly Color _normalBg;
-        private readonly Color _checkedBg;
         private readonly AppEntry   _app;
         private readonly DownloadManager _dm;
-        private readonly ToolTip _sharedTip;
 
         // Sub-controls
         private readonly Label       _statusDot;
         private readonly ProgressBar _progressBar;
-        private          Label       _updateBadge;
-        private          ComboBox    _versionPicker;
-        private          Button      _versionToggle;
+        private readonly Label       _updateBadge;
+        private readonly ComboBox    _versionPicker;
+        private readonly Button      _versionToggle;
         private          bool        _hasLog;           // log button shown; status text moves right of it
         private          bool        _versionsLoaded;   // winget list fetched (a pinned pack adds one item first)
-        private          RichTextBox _tileLog;
-        private          Panel       _logDrawer;
-        private          Button      _logToggleBtn;
+        private readonly RichTextBox _tileLog;
+        private readonly Panel       _logDrawer;
+        private readonly Button      _logToggleBtn;
         private readonly DpiLayout   _dpi = new();
 
         private const int BASE_HEIGHT     = 125;   // collapsed tile height (logical px)
@@ -40,7 +38,6 @@ namespace CornDownloader
 
         public event EventHandler CheckedChanged;
         public event EventHandler UninstallRequested;   // MainForm confirms and runs it
-        public bool IsInstalled => _isInstalled;
 
         [System.ComponentModel.DesignerSerializationVisibility(System.ComponentModel.DesignerSerializationVisibility.Hidden)]
         public bool IsChecked
@@ -48,28 +45,20 @@ namespace CornDownloader
             get => _checked;
             set
             {
-                if (value && !string.IsNullOrEmpty(_app.IsBundledWith)) return;
-                if (value && !_app.HasInstallMethod) return;
-                if (value && _isInstalled && !_forceReinstall) return;
-                _checked  = value;
-                if (!value) { _forceReinstall = false; _app.ForceReinstall = false; }
-                BackColor = value
-                    ? (_forceReinstall ? Color.FromArgb(20, Theme.METEOR) : _checkedBg)
-                    : _normalBg;
+                if (value && (_app.IsBundled || !_app.HasInstallMethod || (_isInstalled && !_forceReinstall))) return;
+                bool changed = _checked != value;
+                _checked = value;
+                if (!value) _forceReinstall = _app.ForceReinstall = false;
+                BackColor = !value ? Theme.CARD : _forceReinstall ? Color.FromArgb(20, Theme.METEOR) : Theme.SURFACE2;
                 Invalidate();
-                CheckedChanged?.Invoke(this, EventArgs.Empty);
+                if (changed) CheckedChanged?.Invoke(this, EventArgs.Empty);
             }
         }
 
         public AppTile(AppEntry app, DownloadManager dm, ToolTip sharedTip)
         {
-            Color normalBg = Theme.CARD, checkedBg = Theme.SURFACE2, accent = Theme.ACCENT,
-                  textPri  = Theme.TEXT_PRI, textSec = Theme.TEXT_SEC, border = Theme.BORDER;
-            _app       = app;
-            _dm        = dm;
-            _normalBg  = normalBg;
-            _checkedBg = checkedBg;
-            _sharedTip = sharedTip;
+            _app = app;
+            _dm  = dm;
 
             // Width first: the anchored version toggle / picker compute their anchor
             // distances from the tile size at the moment their bounds are set.
@@ -78,7 +67,7 @@ namespace CornDownloader
                 Size   = new Size(Dpi.S(230), Dpi.S(BASE_HEIGHT));
                 Margin = new Padding(Dpi.S(6));
             });
-            BackColor = normalBg;
+            BackColor = Theme.CARD;
             Cursor    = _app.HasInstallMethod ? Cursors.Hand : Cursors.No;
             DoubleBuffered = true;   // hover / check repaint used to flicker the border
 
@@ -86,21 +75,19 @@ namespace CornDownloader
             this.Paint += (s, e) =>
             {
                 var g = e.Graphics;
-                Color borderCol = _isInstalled && !_forceReinstall ? Theme.BORDER
-                    : _checked ? (_forceReinstall ? Theme.METEOR : accent) : border;
-                float borderW = (_isInstalled && !_forceReinstall) ? 1f : 1.5f;
-                using (var pen = new Pen(borderCol, borderW))
+                bool installed = _isInstalled && !_forceReinstall;
+                Color mark = _forceReinstall ? Theme.METEOR : Theme.ACCENT;
+                using (var pen = new Pen(_checked && !installed ? mark : Theme.BORDER, installed ? 1f : 1.5f))
                     g.DrawRectangle(pen, 0, 0, Width - 1, Height - 1);
 
-                if (_isInstalled && !_forceReinstall)
+                if (installed)
                 {
                     using var b = new SolidBrush(Color.FromArgb(60, Theme.SUCCESS));
                     g.FillRectangle(b, 1, 1, Width - 2, Dpi.S(3));
                 }
                 else if (_checked)
                 {
-                    Color checkFill = _forceReinstall ? Theme.METEOR : accent;
-                    using var brush = new SolidBrush(checkFill);
+                    using var brush = new SolidBrush(mark);
                     g.FillRectangle(brush, Width - Dpi.S(22), Dpi.S(6), Dpi.S(16), Dpi.S(16));
                     using var tickPen = new Pen(Theme.ACCENT_TEXT, 2f);
                     g.DrawLines(tickPen, new[]
@@ -112,37 +99,17 @@ namespace CornDownloader
                 }
             };
 
-            // ── Icon ─────────────────────────────────────────────────────────
-            var iconLbl = new Label
+            // ── Labels ────────────────────────────────────────────────────────
+            static Label MakeLabel(string text, Color fore, bool autoSize = false) => new Label
             {
-                Text      = app.IconChar,
-                AutoSize  = false,
-                BackColor = Color.Transparent,
-                TextAlign = ContentAlignment.MiddleCenter,
-                UseMnemonic = false
+                Text = text, ForeColor = fore, BackColor = Color.Transparent,
+                AutoSize = autoSize, AutoEllipsis = !autoSize, UseMnemonic = false
             };
-
-            // ── Name ─────────────────────────────────────────────────────────
-            var nameLbl = new Label
-            {
-                Text         = app.Name,
-                ForeColor    = textPri,
-                AutoSize     = false,
-                BackColor    = Color.Transparent,
-                AutoEllipsis = true,
-                UseMnemonic  = false
-            };
-
-            // ── Description ──────────────────────────────────────────────────
-            var descLbl = new Label
-            {
-                Text         = app.Description,
-                ForeColor    = textSec,
-                AutoSize     = false,
-                BackColor    = Color.Transparent,
-                AutoEllipsis = true,
-                UseMnemonic  = false
-            };
+            var iconLbl = MakeLabel(app.IconChar, Theme.TEXT_PRI);
+            iconLbl.TextAlign    = ContentAlignment.MiddleCenter;
+            iconLbl.AutoEllipsis = false;
+            var nameLbl = MakeLabel(app.Name, Theme.TEXT_PRI);
+            var descLbl = MakeLabel(app.Description, Theme.TEXT_SEC);
             _dpi.Add(() =>
             {
                 iconLbl.Font = Theme.Font(Theme.EmojiFont, 15f);
@@ -153,79 +120,24 @@ namespace CornDownloader
                 descLbl.SetBounds(Dpi.S(10), Dpi.S(72), Dpi.S(210), Dpi.S(28));
             });
 
-            // ── Method badge ─────────────────────────────────────────────────
-            string method;
-            Color  badgeFg;
-            if (!string.IsNullOrEmpty(app.IsBundledWith))
-            {
-                method  = "bundled";
-                badgeFg = Theme.MUTED;   // muted — not installable standalone
-            }
-            else if (app.WingetId != null)
-            {
-                method  = "winget";
-                badgeFg = Theme.ACCENT;
-            }
-            else if (!string.IsNullOrEmpty(app.DirectUrl) && !string.IsNullOrEmpty(app.FileName))
-            {
-                method  = "direct";
-                badgeFg = Theme.TEXT_SEC;
-            }
-            else
-            {
-                // Neither winget nor a direct URL is configured — this entry can't actually
-                // be installed yet. Say so instead of silently claiming "direct".
-                method  = "⚠ no install";
-                badgeFg = Theme.METEOR;
-            }
-
-            var methodBadge = new Label
-            {
-                Text      = method,
-                ForeColor = badgeFg,
-                BackColor = Color.Transparent,
-                AutoSize  = true
-            };
+            // ── Badges and status ─────────────────────────────────────────────
+            var (method, methodColor, methodTip) =
+                app.IsBundled ? ("bundled", Theme.MUTED,    $"bundled with: {app.IsBundledWith}") :
+                app.HasWinget ? ("winget",  Theme.ACCENT,   $"winget: {app.WingetId}") :
+                app.HasDirect ? ("direct",  Theme.TEXT_SEC, "direct download") :
+                                ("⚠ no install", Theme.METEOR, "⚠ no install method configured yet");
+            var methodBadge = MakeLabel(method, methodColor, autoSize: true);
             methodBadge.Paint += (s, e) =>
             {
                 using var pen = new Pen(Theme.BORDER2, 1);
                 e.Graphics.DrawRectangle(pen, 0, 0, methodBadge.Width - 1, methodBadge.Height - 1);
             };
 
-            var catBadge = new Label
-            {
-                Text      = MainForm.CategoryLabel(app.Category),
-                ForeColor = Theme.MUTED,
-                BackColor = Color.Transparent,
-                AutoSize  = true,
-                UseMnemonic = false
-            };
-
-            // ── Status dot ───────────────────────────────────────────────────
-            _statusDot = new Label
-            {
-                Text      = "",
-                AutoSize  = true,
-                BackColor = Color.Transparent
-            };
-
-            // ── Progress bar ─────────────────────────────────────────────────
-            _progressBar = new ProgressBar
-            {
-                Style    = ProgressBarStyle.Continuous,
-                Minimum  = 0, Maximum = 100, Value = 0,
-                Visible  = false
-            };
-
-            // ── Update badge ─────────────────────────────────────────────────
-            _updateBadge = new Label
-            {
-                Text      = "⬆ update available",
-                AutoSize  = true,
-                ForeColor = Theme.METEOR,
-                BackColor = Color.Transparent,
-                Visible   = false
-            };
+            var catBadge  = MakeLabel(MainForm.CategoryLabel(app.Category), Theme.MUTED, autoSize: true);
+            _statusDot    = MakeLabel("", Theme.TEXT_PRI, autoSize: true);
+            _updateBadge  = MakeLabel("⬆ update available", Theme.METEOR, autoSize: true);
+            _updateBadge.Visible = false;
+            _progressBar  = new ProgressBar { Style = ProgressBarStyle.Continuous, Visible = false };
             _dpi.Add(() =>
             {
                 methodBadge.Font     = Theme.Font(Theme.MonoFont, 7f);
@@ -241,18 +153,9 @@ namespace CornDownloader
             });
 
             // ── Version picker (winget only) ──────────────────────────────────
-            if (app.WingetId != null)
+            if (app.HasWinget)
             {
-                _versionToggle = new Button
-                {
-                    Text      = "ver ▾",
-                    BackColor = Color.Transparent,
-                    ForeColor = Theme.MUTED,
-                    FlatStyle = FlatStyle.Flat,
-                    Cursor    = Cursors.Hand
-                };
-                _versionToggle.FlatAppearance.BorderColor = Theme.BORDER2;
-                _versionToggle.FlatAppearance.BorderSize  = 1;
+                _versionToggle = Theme.FlatButton("ver ▾", Color.Transparent, Theme.MUTED, Theme.BORDER2);
                 _versionToggle.Click += OnVersionToggleClicked;
 
                 _versionPicker = new ComboBox
@@ -287,16 +190,8 @@ namespace CornDownloader
             }
 
             // ── Per-app log drawer ────────────────────────────────────────────
-            _logToggleBtn = new Button
-            {
-                Text      = "log ▸",
-                BackColor = Color.Transparent,
-                ForeColor = Theme.MUTED,
-                FlatStyle = FlatStyle.Flat,
-                Cursor    = Cursors.Hand,
-                Visible   = false    // shown once there's log output
-            };
-            _logToggleBtn.FlatAppearance.BorderSize = 0;
+            _logToggleBtn = Theme.FlatButton("log ▸", Color.Transparent, Theme.MUTED);
+            _logToggleBtn.Visible = false;   // shown once there's log output
             _logToggleBtn.Click += OnLogToggleClicked;
 
             // Note: no Visible=false here — a docked child that starts hidden stays hidden
@@ -308,7 +203,8 @@ namespace CornDownloader
                 BorderStyle = BorderStyle.None,
                 ReadOnly    = true,
                 ScrollBars  = RichTextBoxScrollBars.Vertical,
-                DetectUrls  = false
+                DetectUrls  = false,
+                Dock        = DockStyle.Fill
             };
 
             _logDrawer = new Panel
@@ -330,47 +226,34 @@ namespace CornDownloader
                 using var pen = new Pen(Theme.BORDER, 1);
                 e.Graphics.DrawLine(pen, 0, 0, _logDrawer.Width, 0);
             };
-            _tileLog.Dock = DockStyle.Fill;
             _logDrawer.Controls.Add(_tileLog);
 
             // ── Assemble ──────────────────────────────────────────────────────
-            var ctrls = new List<Control> { iconLbl, nameLbl, descLbl, methodBadge, catBadge,
-                                            _statusDot, _progressBar, _updateBadge, _logToggleBtn, _logDrawer };
-            if (_versionToggle != null)  ctrls.Add(_versionToggle);
-            if (_versionPicker != null)  ctrls.Add(_versionPicker);
-            Controls.AddRange(ctrls.ToArray());
+            var surface = new Control[] { iconLbl, nameLbl, descLbl, methodBadge, catBadge, _statusDot, _updateBadge };
+            Controls.AddRange(surface);
+            Controls.AddRange(new Control[] { _progressBar, _logToggleBtn, _logDrawer });
+            if (app.HasWinget) Controls.AddRange(new Control[] { _versionToggle, _versionPicker });
 
-            // ── Click-to-toggle ───────────────────────────────────────────────
-            void Toggle(object s, EventArgs e)
-            {
-                if (!string.IsNullOrEmpty(_app.IsBundledWith)) return;
-                if (_isInstalled && !_forceReinstall) return;
-                IsChecked = !_checked;
-            }
-            this.Click        += Toggle;
-            iconLbl.Click     += Toggle;
-            nameLbl.Click     += Toggle;
-            descLbl.Click     += Toggle;
-            catBadge.Click    += Toggle;
-            methodBadge.Click += Toggle;
-            _statusDot.Click  += Toggle;
-            _updateBadge.Click += Toggle;
+            // ── Click-to-toggle, hover and tooltip, on the tile and its labels ──
+            // (the setter refuses bundled and already-installed apps)
+            // Click fires for every mouse button; the right one only opens the menu.
+            void Toggle(object s, EventArgs e) { if (e is MouseEventArgs { Button: MouseButtons.Left }) IsChecked = !_checked; }
 
-            // Hover: moving onto a child label raises MouseLeave on the tile, which used to
-            // flash the hover colour off and on. Only drop it when the cursor really left.
+            // Moving onto a child label raises MouseLeave on the tile, which used to flash the
+            // hover colour off and on. Only drop it when the cursor really left.
             void HoverOn(object s, EventArgs e) { if (!_checked) BackColor = Theme.CARD_HOVER; }
             void HoverOff(object s, EventArgs e)
             {
-                if (_checked || IsDisposed) return;
-                if (ClientRectangle.Contains(PointToClient(Cursor.Position))) return;
-                BackColor = _normalBg;
+                if (_checked || IsDisposed || ClientRectangle.Contains(PointToClient(Cursor.Position))) return;
+                BackColor = Theme.CARD;
             }
-            this.MouseEnter += HoverOn;
-            this.MouseLeave += HoverOff;
-            foreach (var child in new Control[] { iconLbl, nameLbl, descLbl, methodBadge, catBadge, _statusDot, _updateBadge })
+            string tipText = $"{app.Description}\n\n{methodTip}";
+            foreach (var c in surface.Append(this))
             {
-                child.MouseEnter += HoverOn;
-                child.MouseLeave += HoverOff;
+                c.Click      += Toggle;
+                c.MouseEnter += HoverOn;
+                c.MouseLeave += HoverOff;
+                sharedTip.SetToolTip(c, tipText);
             }
 
             // ── Right-click context menu ──────────────────────────────────────
@@ -378,80 +261,44 @@ namespace CornDownloader
             cms.Opening += (s, e) =>
             {
                 cms.Items.Clear();
-                if (!string.IsNullOrEmpty(_app.IsBundledWith))
-                {
-                    var bundledItem = new ToolStripMenuItem($"Bundled with {_app.IsBundledWith}") { Enabled = false };
-                    cms.Items.Add(bundledItem);
-                    return;
-                }
-                if (_isInstalled)
-                {
-                    if (_forceReinstall && _checked)
-                    {
-                        var cancelItem = new ToolStripMenuItem("Cancel Reinstall");
-                        cancelItem.Click += (cs, ce) => { IsChecked = false; };
-                        cms.Items.Add(cancelItem);
-                    }
-                    else
-                    {
-                        var forceItem = new ToolStripMenuItem("Force Reinstall / Repair");
-                        forceItem.Click += (cs, ce) =>
-                        {
-                            _forceReinstall    = true;
-                            _app.ForceReinstall = true;
-                            _checked           = false;  // reset so setter logic runs cleanly
-                            IsChecked          = true;
-                            Cursor             = Cursors.Hand;
-                        };
-                        cms.Items.Add(forceItem);
-                    }
-                    if (!string.IsNullOrEmpty(_app.WingetId))
-                    {
-                        var uninstallItem = new ToolStripMenuItem("Uninstall...") { ForeColor = Theme.DANGER };
-                        uninstallItem.Click += (cs, ce) => UninstallRequested?.Invoke(this, EventArgs.Empty);
-                        cms.Items.Add(uninstallItem);
-                    }
-                }
-                else
-                {
-                    var selItem = new ToolStripMenuItem(_checked ? "Deselect" : "Select");
-                    selItem.Click += (cs, ce) => IsChecked = !_checked;
-                    cms.Items.Add(selItem);
-                }
-                if (!string.IsNullOrEmpty(_app.WingetId))
-                {
-                    cms.Items.Add(new ToolStripSeparator());
-                    var copyItem = new ToolStripMenuItem($"Copy winget id  ({_app.WingetId})");
-                    copyItem.Click += (cs, ce) =>
-                    {
-                        try { Clipboard.SetText(_app.WingetId); } catch (Exception ex) { SessionLog.Write("CLIPBOARD", ex); }
-                    };
-                    cms.Items.Add(copyItem);
-                    var cmdItem = new ToolStripMenuItem("Copy install command");
-                    cmdItem.Click += (cs, ce) =>
-                    {
-                        string pin = string.IsNullOrEmpty(_app.PinnedVersion) ? "" : $" --version \"{_app.PinnedVersion}\"";
-                        try { Clipboard.SetText($"winget install --id {_app.WingetId} --exact{pin}"); }
-                        catch (Exception ex) { SessionLog.Write("CLIPBOARD", ex); }
-                    };
-                    cms.Items.Add(cmdItem);
-                }
+                BuildMenu(cms.Items);
+                e.Cancel = false;   // WinForms cancels by default because the menu was empty before this ran
             };
-            FormClosedSafeDispose(cms);
-            this.ContextMenuStrip = cms;
+            Disposed    += (s, e) => cms.Dispose();
+            ContextMenuStrip = cms;
+        }
 
-            // ── Tooltip (full description + install method) ───────────────────
-            string tipMethod = !string.IsNullOrEmpty(_app.WingetId) ? $"winget: {_app.WingetId}"
-                             : !string.IsNullOrEmpty(_app.IsBundledWith) ? $"bundled with: {_app.IsBundledWith}"
-                             : (!string.IsNullOrEmpty(_app.DirectUrl) && !string.IsNullOrEmpty(_app.FileName))
-                                 ? "direct download"
-                                 : "⚠ no install method configured yet";
-            string tipText = $"{app.Description}\n\n{tipMethod}";
-            _sharedTip.SetToolTip(this,        tipText);
-            _sharedTip.SetToolTip(iconLbl,     tipText);
-            _sharedTip.SetToolTip(nameLbl,     tipText);
-            _sharedTip.SetToolTip(descLbl,     tipText);
-            _sharedTip.SetToolTip(methodBadge, tipText);
+        private void BuildMenu(ToolStripItemCollection items)
+        {
+            if (_app.IsBundled) { items.Add($"Bundled with {_app.IsBundledWith}").Enabled = false; return; }
+
+            if (!_isInstalled)
+                items.Add(_checked ? "Deselect" : "Select", null, (s, e) => IsChecked = !_checked);
+            else
+            {
+                if (_forceReinstall && _checked)
+                    items.Add("Cancel Reinstall", null, (s, e) => IsChecked = false);
+                else
+                    items.Add("Force Reinstall / Repair", null, (s, e) =>
+                    {
+                        _forceReinstall = _app.ForceReinstall = true;
+                        IsChecked = true;
+                    });
+                if (_app.HasWinget)
+                    items.Add("Uninstall...", null, (s, e) => UninstallRequested?.Invoke(this, EventArgs.Empty)).ForeColor = Theme.DANGER;
+            }
+
+            if (!_app.HasWinget) return;
+            string pin = string.IsNullOrEmpty(_app.PinnedVersion) ? "" : $" --version \"{_app.PinnedVersion}\"";
+            items.Add(new ToolStripSeparator());
+            items.Add($"Copy winget id  ({_app.WingetId})", null, (s, e) => CopyText(_app.WingetId));
+            items.Add("Copy install command", null, (s, e) => CopyText($"winget install --id {_app.WingetId} --exact{pin}"));
+        }
+
+        private static void CopyText(string text)
+        {
+            try { Clipboard.SetText(text); }
+            catch (Exception ex) { SessionLog.Write("CLIPBOARD", ex); }
         }
 
         // ── Version picker toggle ─────────────────────────────────────────────
@@ -466,15 +313,13 @@ namespace CornDownloader
                 // Lazy-load versions from winget on first open
                 _versionToggle.Text    = "...";
                 _versionToggle.Enabled = false;
-                List<string> versions;
-                try { versions = await _dm.GetAvailableVersionsAsync(_app); }
-                catch (Exception ex) { SessionLog.Write("VERSIONS", ex); versions = new List<string>(); }
+                var versions = await _dm.GetAvailableVersionsAsync(_app);   // never throws
                 if (IsDisposed) return;
                 _versionsLoaded = versions.Count > 0;   // empty = winget slow/offline, try again next open
                 string pinned = _app.PinnedVersion;
                 _versionPicker.Items.Clear();
                 _versionPicker.Items.Add("latest (default)");
-                foreach (var v in versions) _versionPicker.Items.Add(v);
+                _versionPicker.Items.AddRange(versions.ToArray());
                 // Keep a pin from a pack even when winget doesn't list it, so opening the
                 // picker never silently unpins the app.
                 if (!string.IsNullOrEmpty(pinned) && !_versionPicker.Items.Contains(pinned))
@@ -524,8 +369,6 @@ namespace CornDownloader
             Invalidate(true);
         }
 
-        private void FormClosedSafeDispose(ContextMenuStrip cms) => Disposed += (s, e) => cms.Dispose();
-
         // ── Per-app log toggle ────────────────────────────────────────────────
         private void OnLogToggleClicked(object sender, EventArgs e)
         {
@@ -537,15 +380,10 @@ namespace CornDownloader
 
         // ── Public API ────────────────────────────────────────────────────────
 
-        /// <summary>Appends a line to this tile's per-app log and makes the toggle visible.</summary>
+        // Appends a line to this tile's own log and shows its toggle. UI thread only.
         public void AppendLog(string msg)
         {
             if (string.IsNullOrWhiteSpace(msg)) return;
-            if (_tileLog.InvokeRequired)
-            {
-                _tileLog.Invoke((Action)(() => AppendLog(msg)));
-                return;
-            }
             _tileLog.AppendText(msg + "\n");
             _tileLog.ScrollToCaret();
             if (!_hasLog)
@@ -562,46 +400,25 @@ namespace CornDownloader
         {
             switch (status)
             {
-                case InstallStatus.Installing:
-                case InstallStatus.Downloading:
-                    ShowStatus("⏳ Installing...", Theme.WARNING);
-                    break;
-                case InstallStatus.Success:
-                    _logToggleBtn.ForeColor  = Theme.SUCCESS;
-                    _logToggleBtn.Text       = _logExpanded ? "log ▾" : "log ▸";
-                    ShowStatus("✔ Done", Theme.SUCCESS);
-                    _progressBar.Visible     = false;
-                    IsChecked = false;
-                    break;
-                case InstallStatus.Failed:
-                    _logToggleBtn.ForeColor  = Theme.DANGER;
-                    ShowStatus("✘ Failed", Theme.DANGER);
-                    _progressBar.Visible     = false;
-                    break;
-                case InstallStatus.Skipped:
-                    // Cancelled / skipped: previously had no case, so the tile sat on
-                    // "⏳ Installing..." with its progress bar showing until restart.
-                    _logToggleBtn.ForeColor  = Theme.MUTED;
-                    ShowStatus("⊘ Skipped", Theme.MUTED);
-                    _progressBar.Visible     = false;
-                    break;
+                case InstallStatus.Success: Finished("✔ Done",    Theme.SUCCESS); IsChecked = false; break;
+                case InstallStatus.Failed:  Finished("✘ Failed",  Theme.DANGER); break;
+                case InstallStatus.Skipped: Finished("⊘ Skipped", Theme.MUTED);  break;
+                default:                    ShowStatus("⏳ Installing...", Theme.WARNING); break;
+            }
+
+            void Finished(string text, Color color)
+            {
+                _logToggleBtn.ForeColor = color;
+                ShowNote(text, color);
             }
         }
 
         public void SetProgress(int percent)
         {
-            if (_progressBar == null) return;
-            if (percent < 0)
-            { _progressBar.Style = ProgressBarStyle.Marquee; _progressBar.Visible = true; }
-            else if (percent >= 100)
-            { _progressBar.Visible = false; }
-            else
-            {
-                _progressBar.Style   = ProgressBarStyle.Continuous;
-                _progressBar.Value   = Math.Min(percent, 100);
-                _progressBar.Visible = true;
-                ShowStatus($"⏳ {percent}%", Theme.WARNING);
-            }
+            _progressBar.Visible = percent < 100;
+            if (percent >= 100) return;
+            _progressBar.Value = percent;
+            ShowStatus($"⏳ {percent}%", Theme.WARNING);
         }
 
         // Free-form line in the status row (uninstall progress / result).
@@ -609,32 +426,18 @@ namespace CornDownloader
         {
             ShowStatus(text, color);
             _progressBar.Visible = false;
-            Invalidate();
         }
 
         public void SetInstalled(bool installed)
         {
-            bool was = _isInstalled;
+            bool changed = _isInstalled != installed;
             _isInstalled = installed;
-            if (!installed && was)
-            {
-                // Uninstalled: back to a normal, selectable tile.
-                _forceReinstall      = false;
-                _app.ForceReinstall  = false;
-                _statusDot.Text      = "";
-                _updateBadge.Visible = false;
-                BackColor            = _normalBg;
-                Cursor               = _app.HasInstallMethod ? Cursors.Hand : Cursors.No;
-            }
-            if (installed)
-            {
-                _forceReinstall    = false;
-                _app.ForceReinstall = false;
-                ShowStatus("✔ Installed", Theme.SUCCESS);
-                BackColor          = _normalBg;
-                _checked           = false;
-                Cursor             = Cursors.Hand;
-            }
+            if (!changed && !installed) return;   // never was installed: leave the tile as it is
+
+            _forceReinstall = _app.ForceReinstall = false;
+            if (installed) _checked = false;
+            ShowStatus(installed ? "✔ Installed" : "", Theme.SUCCESS);
+            BackColor = Theme.CARD;
             Invalidate();
         }
 
@@ -645,16 +448,18 @@ namespace CornDownloader
             bool showBadge = hasUpdate && !_hasLog;
             _updateBadge.Visible = showBadge;
             _statusDot.Visible   = !showBadge;
-            Invalidate();
         }
 
-        /// <summary>Called by import to reflect an externally-pinned version in the picker UI.</summary>
+        // Reflects a version pinned by a pack in the picker.
         public void SetPinnedVersion(string version)
         {
             if (_versionPicker == null) return;
-            if (string.IsNullOrEmpty(version)) { _versionPicker.SelectedIndex = 0; RefreshVersionToggle(); return; }
-            int idx = _versionPicker.Items.IndexOf(version);
-            if (idx < 0) { _versionPicker.Items.Add(version); idx = _versionPicker.Items.Count - 1; }
+            int idx = 0;   // latest
+            if (!string.IsNullOrEmpty(version))
+            {
+                idx = _versionPicker.Items.IndexOf(version);
+                if (idx < 0) idx = _versionPicker.Items.Add(version);
+            }
             _versionPicker.SelectedIndex = idx;
             RefreshVersionToggle();
         }

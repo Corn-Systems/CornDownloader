@@ -24,7 +24,7 @@ namespace CornDownloader
             {
                 HeadlessRunner.Out("error: " + opts.Error);
                 // Dialog only for a GUI launch with nowhere else to report it (e.g. a bad shortcut).
-                if (!opts.Headless && !HeadlessRunner.ConsoleAttached) MessageBox.Show(opts.Error + "\n\n" + CliOptions.HelpText, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
+                if (!opts.Silent && !HeadlessRunner.ConsoleAttached) MessageBox.Show(opts.Error + "\n\n" + CliOptions.HelpText, AppInfo.Name, MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return HeadlessRunner.ExitBadArgs;
             }
 
@@ -43,7 +43,7 @@ namespace CornDownloader
             using var mutexLifetime = mutex;
             if (!isFirst)
             {
-                if (opts.Headless)
+                if (opts.Silent)
                 {
                     HeadlessRunner.Out($"{AppInfo.Name} is already running — refusing to start a second instance.");
                     return HeadlessRunner.ExitAlreadyRunning;
@@ -60,7 +60,7 @@ namespace CornDownloader
                 return 0;
             }
 
-            if (opts.Headless)
+            if (opts.Silent)
                 return HeadlessRunner.Run(opts);
 
             Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);

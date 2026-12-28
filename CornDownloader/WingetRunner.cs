@@ -136,7 +136,7 @@ namespace CornDownloader
                     if (p == null) continue;
                     if (!p.WaitForExit((int)QuickTimeout.TotalMilliseconds))
                     {
-                        try { p.Kill(true); } catch (Exception ex) { SessionLog.Write("WINGET-KILL", ex); }
+                        TryKill(p, "WINGET-KILL");
                         continue;
                     }
                     if (p.ExitCode == 0)
@@ -197,7 +197,6 @@ namespace CornDownloader
             string args, TimeSpan timeout, Action<string> onLine, CancellationToken ct)
         {
             var output = new StringBuilder();
-            var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
             Process proc = null;
 
             try
@@ -214,49 +213,29 @@ namespace CornDownloader
                         CreateNoWindow         = true,
                         StandardOutputEncoding = Encoding.UTF8,
                         StandardErrorEncoding  = Encoding.UTF8
-                    },
-                    EnableRaisingEvents = true
+                    }
                 };
-                proc.OutputDataReceived += (s, e) =>
-                {
-                    if (e.Data == null) return;
-                    lock (output) output.AppendLine(e.Data);
-                    onLine?.Invoke(e.Data);
-                };
-                proc.ErrorDataReceived += (s, e) =>
-                {
-                    if (e.Data == null) return;
-                    lock (output) output.AppendLine("[ERR] " + e.Data);
-                    onLine?.Invoke("[ERR] " + e.Data);
-                };
-                proc.Exited += (s, e) => exited.TrySetResult(true);
+                proc.OutputDataReceived += (s, e) => OnLine(e.Data, "");
+                proc.ErrorDataReceived  += (s, e) => OnLine(e.Data, "[ERR] ");
 
                 SessionLog.Write($"[WINGET] > winget {args}");
                 proc.Start();
                 proc.BeginOutputReadLine();
                 proc.BeginErrorReadLine();
 
-                using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                var finished = await Task.WhenAny(exited.Task, Task.Delay(timeout, delayCts.Token)).ConfigureAwait(false);
-                delayCts.Cancel();   // don't leave the timer (or the ct registration) running after a normal exit
-
-                if (finished != exited.Task)
+                using var stop = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                stop.CancelAfter(timeout);
+                try { await proc.WaitForExitAsync(stop.Token).ConfigureAwait(false); }   // also drains the output readers
+                catch (OperationCanceledException)
                 {
-                    try { if (!proc.HasExited) proc.Kill(true); } catch (Exception ex) { SessionLog.Write("WINGET-KILL", ex); }
+                    TryKill(proc, "WINGET-KILL");
                     bool cancelled = ct.IsCancellationRequested;
                     SessionLog.Write(cancelled ? "[WINGET] cancelled" : $"[WINGET] timed out after {timeout.TotalSeconds:0}s");
                     return new WingetResult { ExitCode = -1, TimedOut = !cancelled, Cancelled = cancelled, Output = Snapshot() };
                 }
 
-                proc.WaitForExit(); // flush async readers
-                int code = proc.ExitCode;
-                SessionLog.Write($"[WINGET] < {ExitCodes.Describe(code)}");
-                return new WingetResult { ExitCode = code, Output = Snapshot() };
-            }
-            catch (OperationCanceledException)
-            {
-                try { if (proc != null && !proc.HasExited) proc.Kill(true); } catch (Exception ex) { SessionLog.Write("WINGET-KILL", ex); }
-                return new WingetResult { ExitCode = -1, Cancelled = true, Output = Snapshot() };
+                SessionLog.Write($"[WINGET] < {ExitCodes.Describe(proc.ExitCode)}");
+                return new WingetResult { ExitCode = proc.ExitCode, Output = Snapshot() };
             }
             catch (Exception ex)
             {
@@ -265,7 +244,26 @@ namespace CornDownloader
             }
             finally { proc?.Dispose(); }
 
+            void OnLine(string line, string prefix)
+            {
+                if (line == null) return;
+                lock (output) output.AppendLine(prefix + line);
+                onLine?.Invoke(prefix + line);
+            }
+
             string Snapshot() { lock (output) return output.ToString(); }
+        }
+
+        // Kills the process and everything it started. False when Windows refused, e.g. for an
+        // elevated installer.
+        public static bool TryKill(Process proc, string tag)
+        {
+            try
+            {
+                if (!proc.HasExited) proc.Kill(entireProcessTree: true);
+                return true;
+            }
+            catch (Exception ex) { SessionLog.Write(tag, ex); return false; }
         }
     }
 }
