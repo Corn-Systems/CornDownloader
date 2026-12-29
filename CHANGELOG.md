@@ -2,6 +2,18 @@
 
 All notable changes to Corn Downloader from **1.3.0** onward. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.4.3] - 2026-12-29
+
+The Corn Systems palette, dark scrollbars in the logs, and code that matches the other Corn Systems apps.
+
+### Changed
+- **New colours:** deep field green, a dusk purple title bar and corn gold, the same palette as the Corn Systems website.
+- **Log panels** have dark scrollbars instead of light-grey ones.
+- `build-release.cmd` finds Inno Setup 7 as well as 6.
+- **Naming:** types and members are camelCase, as in Win11 Optimizer. `settings.json` and `.corn` packs keep their existing keys, so nothing needs migrating.
+- **Shared files:** `Theme.cs`, `Dpi.cs`, `DarkTitleBar.cs` and `CornScrollBar.cs` are identical in every Corn Systems app.
+- Version bumped to **1.4.3** (`CornDownloader.csproj`, `App.manifest`, README).
+
 ## [1.4.2] - 2026-12-27
 
 Bug fixes, easier-to-read tiles, and a refactor that cuts the code by about a quarter.
@@ -120,6 +132,7 @@ Audit pass on top of 1.3.0: every catalog link and winget ID was checked against
 ### Project structure
 - File and folder names are now PascalCase in git as well as on disk (1.3.0 only renamed them on disk): the `CornDownloader/` folder, `MainForm.cs`, `Program.cs`, `DownloadManager.cs`, `AppCatalog.cs`, `App.manifest`, `CornDownloader.csproj`, `CornDownloader.sln`.
 
+[1.4.3]: https://github.com/Corn-Systems/CornDownloader/compare/v1.4.2...v1.4.3
 [1.4.2]: https://github.com/Corn-Systems/CornDownloader/compare/v1.4.1...v1.4.2
 [1.4.1]: https://github.com/Corn-Systems/CornDownloader/compare/v1.4.0...v1.4.1
 [1.4.0]: https://github.com/Corn-Systems/CornDownloader/compare/v1.3.1...v1.4.0

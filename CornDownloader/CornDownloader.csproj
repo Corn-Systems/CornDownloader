@@ -13,14 +13,16 @@
     <ApplicationManifest>App.manifest</ApplicationManifest>
     <!-- WFO0003: WinForms wants DPI via SetHighDpiMode only; we declare it in the manifest
          too (Corn Systems standard — awareness is set before the process starts). -->
-    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <!-- Type names are camelCase in every Corn Systems C# project, so one-word types (theme, program…)
+         trigger CS8981 "lower-case type names may be reserved by the language". Deliberate. -->
+    <NoWarn>$(NoWarn);WFO0003;CS8981</NoWarn>
     <ApplicationIcon Condition="Exists('Assets\CornDownloader.ico')">Assets\CornDownloader.ico</ApplicationIcon>
 
     <!-- Single source of truth for the version. Program/AppInfo reads it via
          AssemblyInformationalVersion; app.manifest's assemblyIdentity is cosmetic
          but keep it in sync when bumping. -->
-    <Version>1.4.2</Version>
-    <!-- Keep the product version a plain "1.4.2" (no "+<commit>" suffix in file properties). -->
+    <Version>1.4.3</Version>
+    <!-- Keep the product version a plain "1.4.3" (no "+<commit>" suffix in file properties). -->
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
     <Company>Corn Systems</Company>
     <Authors>Corn Systems</Authors>

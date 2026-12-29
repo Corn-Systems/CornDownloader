@@ -1,5 +1,5 @@
 ; ─────────────────────────────────────────────────────────────────────────
-; CornDownloader.iss — Corn Systems installer script (Inno Setup 6.x)
+; CornDownloader.iss — Corn Systems installer script (Inno Setup 7.x; 6.x also works)
 ;
 ; Lives in:  CornDownloader\CornDownloader\  (next to the .csproj)
 ;

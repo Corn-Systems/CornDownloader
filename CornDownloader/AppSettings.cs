@@ -2,88 +2,106 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace CornDownloader
 {
-    internal class AppSettings
+    // Keys in settings.json, and in .corn packs below, keep their original PascalCase names.
+    internal class appSettings
     {
-        public string DownloadFolder { get; set; } = "";
-        public bool   PreferWinget   { get; set; } = true;
-        public int    WindowWidth    { get; set; } = 1180;
-        public int    WindowHeight   { get; set; } = 760;
-        // true once WindowWidth/Height are stored in logical (96-DPI) pixels (v1.4+).
+        [JsonPropertyName("DownloadFolder")]
+        public string downloadFolder { get; set; } = "";
+        [JsonPropertyName("PreferWinget")]
+        public bool   preferWinget   { get; set; } = true;
+        [JsonPropertyName("WindowWidth")]
+        public int    windowWidth    { get; set; } = 1180;
+        [JsonPropertyName("WindowHeight")]
+        public int    windowHeight   { get; set; } = 760;
+        // true once windowWidth/Height are stored in logical (96-DPI) pixels (v1.4+).
         // Missing from pre-1.4 files, so it deserialises as false and those sizes are
         // read as raw pixels once; fresh settings (see Load) start out logical.
-        public bool   SizeIsLogical  { get; set; }
-        public string WindowState    { get; set; } = "Maximized";
+        [JsonPropertyName("SizeIsLogical")]
+        public bool   sizeIsLogical  { get; set; }
+        [JsonPropertyName("WindowState")]
+        public string windowState    { get; set; } = "Maximized";
         // "auto" = let winget decide, "user" or "machine" = pass --scope explicitly.
-        public string WingetScope    { get; set; } = "auto";
-        public bool   CheckForUpdates { get; set; } = true;
+        [JsonPropertyName("WingetScope")]
+        public string wingetScope    { get; set; } = "auto";
+        [JsonPropertyName("CheckForUpdates")]
+        public bool   checkForUpdates { get; set; } = true;
     }
 
-    internal static class SettingsManager
+    internal static class settingsManager
     {
         private static readonly JsonSerializerOptions _json     = new JsonSerializerOptions { WriteIndented = true };
         private static readonly JsonSerializerOptions _readJson = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
 
         // .corn / .json packs: one reader and one writer for Import, Export, presets and --pack.
-        public static SelectionPack ReadPack(string path) =>
-            JsonSerializer.Deserialize<SelectionPack>(File.ReadAllText(path), _readJson);
+        public static selectionPack readPack(string path) =>
+            JsonSerializer.Deserialize<selectionPack>(File.ReadAllText(path), _readJson);
 
-        public static void WritePack(string path, SelectionPack pack) =>
+        public static void writePack(string path, selectionPack pack) =>
             File.WriteAllText(path, JsonSerializer.Serialize(pack, _json));
 
-        public static AppSettings Load()
+        public static appSettings load()
         {
             try
             {
-                if (File.Exists(AppPaths.SettingsFile))
-                    return JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(AppPaths.SettingsFile)) ?? Fresh();
+                if (File.Exists(appPaths.settingsFile))
+                    return JsonSerializer.Deserialize<appSettings>(File.ReadAllText(appPaths.settingsFile)) ?? fresh();
             }
             catch (Exception ex)
             {
-                SessionLog.Write("SETTINGS", ex);
+                sessionLog.write("SETTINGS", ex);
             }
-            return Fresh();
+            return fresh();
         }
 
-        private static AppSettings Fresh() => new AppSettings { SizeIsLogical = true };
+        private static appSettings fresh() => new appSettings { sizeIsLogical = true };
 
-        public static void Save(AppSettings settings)
+        public static void save(appSettings settings)
         {
             try
             {
-                AppPaths.EnsureDataDir();
+                appPaths.ensureDataDir();
                 // Write to a temp file then swap so a crash mid-write can't corrupt settings.json.
-                string tmp = AppPaths.SettingsFile + ".tmp";
+                string tmp = appPaths.settingsFile + ".tmp";
                 File.WriteAllText(tmp, JsonSerializer.Serialize(settings, _json));
-                File.Move(tmp, AppPaths.SettingsFile, overwrite: true);
+                File.Move(tmp, appPaths.settingsFile, overwrite: true);
             }
             catch (Exception ex)
             {
-                SessionLog.Write("SETTINGS", ex);
+                sessionLog.write("SETTINGS", ex);
             }
         }
     }
 
     // Export / import format (.corn / .json). Also the input format for `--pack` in headless mode.
-    internal class SelectionPack
+    internal class selectionPack
     {
-        public string Version        { get; set; } = "1";
-        public string CreatedAt      { get; set; }
+        [JsonPropertyName("Version")]
+        public string version        { get; set; } = "1";
+        [JsonPropertyName("CreatedAt")]
+        public string createdAt      { get; set; }
         // Optional (v1.4+): shown on the preset strip for packs saved as presets. Older
         // builds ignore unknown properties, so packs stay compatible both ways.
-        public string Name           { get; set; }
-        public string Description    { get; set; }
-        public List<PackedApp> Apps  { get; set; } = new();
+        [JsonPropertyName("Name")]
+        public string name           { get; set; }
+        [JsonPropertyName("Description")]
+        public string description    { get; set; }
+        [JsonPropertyName("Apps")]
+        public List<packedApp> apps  { get; set; } = new();
     }
 
-    internal class PackedApp
+    internal class packedApp
     {
         // Id is the primary match key (stable across renames). Name is kept for human
         // readability and as a fallback for packs exported before Id existed.
-        public string Id            { get; set; }
-        public string Name          { get; set; }
-        public string PinnedVersion { get; set; }   // null = latest
+        [JsonPropertyName("Id")]
+        public string id            { get; set; }
+        [JsonPropertyName("Name")]
+        public string name          { get; set; }
+        [JsonPropertyName("PinnedVersion")]
+        public string pinnedVersion { get; set; }   // null = latest
     }
 }

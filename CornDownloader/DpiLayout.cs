@@ -32,7 +32,7 @@ namespace CornDownloader
         private static void Run(Action step)
         {
             try { step(); }
-            catch (Exception ex) { SessionLog.Write("DPI", ex); }
+            catch (Exception ex) { sessionLog.write("DPI", ex); }
         }
 
         // Wires a top-level form so `rescale` runs whenever the form's monitor DPI no longer
@@ -50,10 +50,10 @@ namespace CornDownloader
                 int dpi = form.DeviceDpi;
                 if (dpi <= 0 || Math.Abs(dpi - Dpi.Current) < 0.5f) return;
                 Dpi.Update(dpi);
-                SessionLog.Write($"[DPI] {form.GetType().Name} now at {dpi} dpi ({Dpi.Scale * 100:0}%)");
+                sessionLog.write($"[DPI] {form.GetType().Name} now at {dpi} dpi ({Dpi.Scale * 100:0}%)");
                 form.SuspendLayout();
                 try     { rescale(); }
-                catch (Exception ex) { SessionLog.Write("DPI", ex); }
+                catch (Exception ex) { sessionLog.write("DPI", ex); }
                 finally { form.ResumeLayout(true); }
                 form.Invalidate(true);
             }
@@ -70,7 +70,7 @@ namespace CornDownloader
                 // existing children (and rescaling their fonts / Min/MaxSize) while this event
                 // runs. Running afterwards means our absolute values are the ones that stick.
                 try { form.BeginInvoke((Action)CheckNow); }
-                catch (Exception ex) { SessionLog.Write("DPI", ex); }
+                catch (Exception ex) { sessionLog.write("DPI", ex); }
             };
             form.Shown     += (s, e) => CheckNow();
             form.Activated += (s, e) => CheckNow();

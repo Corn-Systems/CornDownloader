@@ -1,7 +1,7 @@
 @echo off
 rem ── Corn Downloader release build ───────────────────────────────────────────
 rem  1. dotnet publish  -> self-contained single-file CornDownloader.exe
-rem  2. Inno Setup 6    -> CornDownloader-Setup-<version>.exe
+rem  2. Inno Setup 7/6  -> CornDownloader-Setup-<version>.exe
 rem  3. Copies both into .\output\ as the two release assets + SHA256SUMS.txt
 rem  Everything is also written to output\build-release.log.
 setlocal EnableExtensions
@@ -31,11 +31,13 @@ if not exist "%PUB%" (echo Publish output missing: %PUB% & exit /b 11)
 echo.
 echo === [2/3] Inno Setup ===
 set "ISCC="
-if exist "%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-if not defined ISCC if exist "%ProgramFiles%\Inno Setup 6\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 6\ISCC.exe"
-if not defined ISCC if exist "%LocalAppData%\Programs\Inno Setup 6\ISCC.exe" set "ISCC=%LocalAppData%\Programs\Inno Setup 6\ISCC.exe"
+for %%s in (7 6) do (
+    if not defined ISCC if exist "%LocalAppData%\Programs\Inno Setup %%s\ISCC.exe" set "ISCC=%LocalAppData%\Programs\Inno Setup %%s\ISCC.exe"
+    if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup %%s\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup %%s\ISCC.exe"
+    if not defined ISCC if exist "%ProgramFiles%\Inno Setup %%s\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup %%s\ISCC.exe"
+)
 if not defined ISCC for /f "delims=" %%i in ('where iscc 2^>nul') do set "ISCC=%%i"
-if not defined ISCC (echo Inno Setup 6 [ISCC.exe] not found & exit /b 20)
+if not defined ISCC (echo Inno Setup 7 or 6 [ISCC.exe] not found & exit /b 20)
 echo Using "%ISCC%"
 "%ISCC%" /Q CornDownloader.iss || exit /b 21
 set "SETUP=installer_output\CornDownloader-Setup-%VER%.exe"

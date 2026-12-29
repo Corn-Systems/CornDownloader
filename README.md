@@ -3,7 +3,7 @@
 > A fast, open-source Windows app installer built in C# / WinForms by **Corn Systems**.
 > Drop it on a fresh Windows install, pick your apps, and hit install — winget handles the rest.
 
-**Version:** `1.4.2`
+**Version:** `1.4.3`
 **Platform:** Windows 10 (1809+) / 11, 64-bit
 **Runtime:** none required — ships as a self-contained single exe
 **License:** MIT
@@ -157,7 +157,7 @@ exit $p.ExitCode
    dotnet publish -c Release
    ```
    Output: `bin\Release\net10.0-windows\win-x64\publish\CornDownloader.exe`
-4. Build the installer with [Inno Setup 6](https://jrsoftware.org/isinfo.php):
+4. Build the installer with [Inno Setup 7](https://jrsoftware.org/isinfo.php) (6 also works):
    ```
    ISCC.exe CornDownloader.iss
    ```
@@ -176,11 +176,12 @@ CornDownloader/
 ├─ DownloadManager.cs  install / upgrade / download logic
 ├─ WingetRunner.cs     winget discovery, single process runner, exit-code table
 ├─ UpdateChecker.cs    GitHub Releases version check
-├─ Cli.cs              argument parser + --silent headless runner
+├─ CliRunner.cs        argument parser + --silent headless runner
 ├─ AppInfo.cs          name / version / repo constants + every on-disk path
 ├─ AppSettings.cs      settings model + load/save, .corn selection-pack format
 ├─ SessionLog.cs       persistent daily log
-├─ Theme.cs            Corn Systems palette + DPI-correct (pixel-sized, cached) fonts
+├─ Theme.cs            shared: Corn Systems palette + DPI-correct (pixel-sized, cached) fonts
+├─ UiHelpers.cs        flat buttons + dark log boxes
 ├─ Dpi.cs              shared PerMonitorV2 helper (identical across Corn Systems repos)
 ├─ DpiLayout.cs        re-runs layout steps when the window changes monitor DPI
 ├─ DarkTitleBar.cs     shared: dark / palette-coloured title bar via DWM
