@@ -61,9 +61,9 @@ namespace CornSystems
     {
         // Defaults are the Corn Systems palette; override per app if needed.
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public Color ThumbColor { get; set; } = Color.FromArgb( 61,  58, 112);   // BORDER2
+        public Color ThumbColor { get; set; } = Color.FromArgb( 70,  98,  81);   // BORDER2
         [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
-        public Color ThumbHot   { get; set; } = Color.FromArgb(245, 200,  66);   // ACCENT
+        public Color ThumbHot   { get; set; } = Color.FromArgb(246, 196,  69);   // ACCENT
 
         public int BarWidth => Dpi.S(9);
 

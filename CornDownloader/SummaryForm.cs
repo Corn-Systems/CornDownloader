@@ -31,7 +31,7 @@ namespace CornDownloader
             AutoScaleMode   = AutoScaleMode.None;   // we scale explicitly via Dpi.S / Theme.Font
 
             try { this.Icon = AppIconBuilder.Get(); } catch (Exception ex) { SessionLog.Write("ICON", ex); }
-            DarkTitleBar.Apply(this, Theme.SURFACE, Theme.TEXT_PRI, Theme.BORDER);
+            DarkTitleBar.Apply(this, Theme.DUSK, Theme.TEXT_PRI, Theme.DUSK_LINE);
 
             Size = new Size(Dpi.S(560), Dpi.S(540));
             Build();
@@ -63,7 +63,7 @@ namespace CornDownloader
             MinimumSize = new Size(Dpi.S(440), Dpi.S(400));
             Font        = Theme.Font(Theme.MonoFont, 8.5f);
 
-            var header = new Panel { BackColor = Theme.SURFACE, Dock = DockStyle.Top, Height = Dpi.S(70) };
+            var header = new Panel { BackColor = Theme.DUSK, Dock = DockStyle.Top, Height = Dpi.S(70) };
             header.Controls.Add(new Label
             {
                 Text      = fail > 0 ? $"⚠  {fail} installation{(fail == 1 ? "" : "s")} failed"
@@ -116,32 +116,51 @@ namespace CornDownloader
             scroll.Controls.Add(new Panel { Height = Dpi.S(10), Top = y, BackColor = Color.Transparent });
 
             var footer = new Panel { BackColor = Theme.SURFACE, Dock = DockStyle.Bottom, Height = Dpi.S(58) };
-            Button MakeButton(string text, int width, Color back, Color fore, float points, FontStyle style = FontStyle.Regular)
+            var closeBtn = new Button
             {
-                var btn = Theme.FlatButton(text, back, fore, back == Theme.DANGER ? null : Theme.BORDER);
-                btn.Size = new Size(Dpi.S(width), Dpi.S(34));
-                btn.Font = Theme.Font(Theme.MonoFont, points, style);
-                footer.Controls.Add(btn);
-                return btn;
-            }
-
-            var closeBtn = MakeButton("Close", 100, Theme.SURFACE2, Theme.TEXT_PRI, 8.5f);
+                Text      = "Close",
+                Size      = new Size(Dpi.S(100), Dpi.S(34)),
+                BackColor = Theme.SURFACE2, ForeColor = Theme.TEXT_PRI,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                Font      = Theme.Font(Theme.MonoFont, 8.5f)
+            };
+            closeBtn.FlatAppearance.BorderColor = Theme.BORDER;
             closeBtn.Click   += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
+            footer.Controls.Add(closeBtn);
             AcceptButton = closeBtn;
             CancelButton = closeBtn;
 
-            var copyBtn = MakeButton("⧉ Copy report", 120, Theme.SURFACE2, Theme.TEXT_SEC, 7.5f);
+            var copyBtn = new Button
+            {
+                Text      = "⧉ Copy report",
+                Size      = new Size(Dpi.S(120), Dpi.S(34)),
+                BackColor = Theme.SURFACE2, ForeColor = Theme.TEXT_SEC,
+                FlatStyle = FlatStyle.Flat, Cursor = Cursors.Hand,
+                Font      = Theme.Font(Theme.MonoFont, 7.5f)
+            };
+            copyBtn.FlatAppearance.BorderColor = Theme.BORDER;
             copyBtn.Click += (s, e) =>
             {
                 try { Clipboard.SetText(BuildReport()); copyBtn.Text = "✔ Copied"; }
                 catch (Exception ex) { SessionLog.Write("CLIPBOARD", ex); }
             };
+            footer.Controls.Add(copyBtn);
 
             Button retryBtn = null;
             if (fail > 0 && _allowRetry)
             {
-                retryBtn = MakeButton($"↺  Retry {fail} Failed", 150, Theme.DANGER, Color.White, 8.5f, FontStyle.Bold);
+                retryBtn = new Button
+                {
+                    Text      = $"↺  Retry {fail} Failed",
+                    Size      = new Size(Dpi.S(150), Dpi.S(34)),
+                    BackColor = Theme.DANGER, ForeColor = Theme.ACCENT_TEXT,
+                    FlatStyle = FlatStyle.Flat,
+                    Font      = Theme.Font(Theme.MonoFont, 8.5f, FontStyle.Bold),
+                    Cursor    = Cursors.Hand
+                };
+                retryBtn.FlatAppearance.BorderSize = 0;
                 retryBtn.Click   += (s, e) => { DialogResult = DialogResult.Retry; Close(); };
+                footer.Controls.Add(retryBtn);
             }
 
             // Positioned from the footer's real width. The old Anchor=Right was computed while
