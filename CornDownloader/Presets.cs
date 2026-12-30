@@ -23,6 +23,9 @@ namespace CornDownloader
         // Ids must match appCatalog entry Ids; mainForm logs any that don't resolve.
         public static IReadOnlyList<preset> builtIn { get; } = new[]
         {
+            make("Recommended", "⭐", "The essentials for a new PC.",
+                appCatalog.all.Where(a => a.isRecommended).Select(a => a.id).ToArray()),
+
             make("Gaming PC", "🎮", "Launchers, voice chat, capture and performance overlays.",
                 "Valve.Steam", "EpicGames.EpicGamesLauncher", "GOG.Galaxy", "Discord.Discord",
                 "Playnite.Playnite", "Guru3D.Afterburner", "Guru3D.RTSS", "OBSProject.OBSStudio",

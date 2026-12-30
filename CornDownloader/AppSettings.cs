@@ -14,7 +14,7 @@ namespace CornDownloader
         [JsonPropertyName("PreferWinget")]
         public bool   preferWinget   { get; set; } = true;
         [JsonPropertyName("WindowWidth")]
-        public int    windowWidth    { get; set; } = 1180;
+        public int    windowWidth    { get; set; } = 1200;
         [JsonPropertyName("WindowHeight")]
         public int    windowHeight   { get; set; } = 760;
         // true once windowWidth/Height are stored in logical (96-DPI) pixels (v1.4+).
@@ -28,7 +28,16 @@ namespace CornDownloader
         [JsonPropertyName("WingetScope")]
         public string wingetScope    { get; set; } = "auto";
         [JsonPropertyName("CheckForUpdates")]
-        public bool   checkForUpdates { get; set; } = true;
+        public bool   checkForUpdates { get; set; }
+        [JsonPropertyName("DiscordRichPresence")]
+        public bool   discordRichPresence { get; set; }
+        // The privacyPolicy.version the user last accepted; 0 = never asked
+        [JsonPropertyName("PrivacyPolicyVersion")]
+        public int    privacyPolicyVersion { get; set; }
+
+        // First launch, or the policy changed since the user last accepted it
+        [JsonIgnore]
+        public bool needsWelcome => privacyPolicyVersion < privacyPolicy.version;
     }
 
     internal static class settingsManager
@@ -48,7 +57,12 @@ namespace CornDownloader
             try
             {
                 if (File.Exists(appPaths.settingsFile))
-                    return JsonSerializer.Deserialize<appSettings>(File.ReadAllText(appPaths.settingsFile)) ?? fresh();
+                {
+                    var saved = JsonSerializer.Deserialize<appSettings>(File.ReadAllText(appPaths.settingsFile)) ?? fresh();
+                    // Before 1.5 the update check was on without asking, so that saved "true" isn't the user's choice
+                    if (saved.privacyPolicyVersion == 0) saved.checkForUpdates = false;
+                    return saved;
+                }
             }
             catch (Exception ex)
             {

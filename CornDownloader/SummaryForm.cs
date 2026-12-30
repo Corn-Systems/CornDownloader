@@ -33,14 +33,14 @@ namespace CornDownloader
             try { this.Icon = appIconBuilder.get(); } catch (Exception ex) { sessionLog.write("ICON", ex); }
             DarkTitleBar.Apply(this, theme.dusk, theme.textPri, theme.duskLine);
 
-            Size = new Size(Dpi.S(560), Dpi.S(540));
+            Size = new Size(Dpi.S(640), Dpi.S(580));
             build();
 
             // Rebuilding is simpler than re-laying-out a read-only dialog; keep the size the
             // user had in logical terms.
             DpiLayout.Attach(this, () =>
             {
-                Size = new Size(Dpi.S(560), Dpi.S(540));
+                Size = new Size(Dpi.S(640), Dpi.S(580));
                 build();
             });
             FormClosed += (s, e) => _tip.Dispose();
@@ -60,8 +60,8 @@ namespace CornDownloader
             int  skip   = results.Count(r => r.status == installStatus.skipped);
             bool reboot = results.Any(r => r.rebootRequired);
 
-            MinimumSize = new Size(Dpi.S(440), Dpi.S(400));
-            Font        = theme.f(theme.monoFont, 8.5f);
+            MinimumSize = new Size(Dpi.S(520), Dpi.S(400));
+            Font        = theme.ui(10f);
 
             var header = new Panel { BackColor = theme.dusk, Dock = DockStyle.Top, Height = Dpi.S(70) };
             header.Controls.Add(new Label
@@ -78,7 +78,7 @@ namespace CornDownloader
             {
                 Text      = $"{ok} succeeded   •   {fail} failed" + (skip > 0 ? $"   •   {skip} skipped" : "") +
                             $"   •   {results.Count} total" + (reboot ? "   •   ⟳ restart required" : ""),
-                Font      = theme.f(theme.monoFont, 8.5f),
+                Font      = theme.ui(10f),
                 ForeColor = reboot ? theme.warning : theme.textDim,
                 AutoSize  = true,
                 Location  = new Point(Dpi.S(20), Dpi.S(42))
@@ -96,14 +96,14 @@ namespace CornDownloader
             {
                 var list = items.ToList();
                 if (list.Count == 0) return;
-                scroll.Controls.Add(makeSectionLabel(title, color, inset, y)); y += Dpi.S(28);
+                scroll.Controls.Add(makeSectionLabel(title, color, inset, y)); y += Dpi.S(30);
                 foreach (var r in list)
                 {
                     if (collectFailed) failedResults.Add(r);
                     var row = makeResultRow(r.app.iconChar, r.app.name, status(r), color, inset, y, rowW);
                     if (!string.IsNullOrEmpty(r.message)) _tip.SetToolTip(row, r.message);   // full message on hover
                     scroll.Controls.Add(row);
-                    y += Dpi.S(38);
+                    y += Dpi.S(44);
                 }
                 y += Dpi.S(8);
             }
@@ -116,31 +116,30 @@ namespace CornDownloader
             scroll.Controls.Add(new Panel { Height = Dpi.S(10), Top = y, BackColor = Color.Transparent });
 
             var footer = new Panel { BackColor = theme.surface, Dock = DockStyle.Bottom, Height = Dpi.S(58) };
-            Button makeButton(string text, int width, Color back, Color fore, float points, FontStyle style = FontStyle.Regular)
+            flatButton makeButton(string text, Color back)
             {
-                var btn = uiHelpers.flatButton(text, back, fore, back == theme.danger ? null : theme.border);
-                btn.Size = new Size(Dpi.S(width), Dpi.S(34));
-                btn.Font = theme.f(theme.monoFont, points, style);
+                var btn = new flatButton(text, back) { UseMnemonic = false };
+                if (back == theme.danger) btn.Font = theme.mono(9.5f, true);
                 footer.Controls.Add(btn);
-                return btn;
+                return btn.fit(36);
             }
 
-            var closeBtn = makeButton("Close", 100, theme.surface2, theme.textPri, 8.5f);
+            var closeBtn = makeButton("Close", theme.surface2);
             closeBtn.Click   += (s, e) => { DialogResult = DialogResult.Cancel; Close(); };
             AcceptButton = closeBtn;
             CancelButton = closeBtn;
 
-            var copyBtn = makeButton("⧉ Copy report", 120, theme.surface2, theme.textDim, 7.5f);
+            var copyBtn = makeButton("⧉ Copy Report", theme.surface2);
             copyBtn.Click += (s, e) =>
             {
                 try { Clipboard.SetText(buildReport()); copyBtn.Text = "✔ Copied"; }
                 catch (Exception ex) { sessionLog.write("CLIPBOARD", ex); }
             };
 
-            Button retryBtn = null;
+            flatButton retryBtn = null;
             if (fail > 0 && _allowRetry)
             {
-                retryBtn = makeButton($"↺  Retry {fail} Failed", 150, theme.danger, theme.accentText, 8.5f, FontStyle.Bold);
+                retryBtn = makeButton($"↺  Retry {fail} Failed", theme.danger);
                 retryBtn.Click   += (s, e) => { DialogResult = DialogResult.Retry; Close(); };
             }
 
@@ -172,13 +171,13 @@ namespace CornDownloader
 
         private Label makeSectionLabel(string text, Color color, int x, int y) => new Label
         {
-            Text = text.ToUpperInvariant(), Font = theme.f(theme.monoFont, 7f, FontStyle.Bold),
+            Text = text.ToUpperInvariant(), Font = theme.mono(9f, true),
             ForeColor = color, AutoSize = true, Top = y, Left = x + Dpi.S(2), BackColor = Color.Transparent
         };
 
         private Panel makeResultRow(string icon, string name, string statusText, Color statusColor, int x, int y, int width)
         {
-            var row = new Panel { BackColor = theme.surface, Size = new Size(width, Dpi.S(32)), Top = y, Left = x };
+            var row = new Panel { BackColor = theme.surface, Size = new Size(width, Dpi.S(38)), Top = y, Left = x };
             row.Paint += (s, e) =>
             {
                 using var pen = new Pen(theme.border, 1);
@@ -186,27 +185,27 @@ namespace CornDownloader
             };
             row.Controls.Add(new Label
             {
-                Text = icon, Font = theme.f(theme.emojiFont, 11f), UseMnemonic = false,
-                AutoSize = false, Size = new Size(Dpi.S(28), Dpi.S(28)),
+                Text = icon, Font = theme.f(theme.emojiFont, 13f), UseMnemonic = false,
+                AutoSize = false, Size = new Size(Dpi.S(32), Dpi.S(34)),
                 Location = new Point(Dpi.S(4), Dpi.S(2)), BackColor = Color.Transparent,
                 TextAlign = ContentAlignment.MiddleCenter
             });
             var nameLbl = new Label
             {
-                Text = name, Font = theme.f(theme.monoFont, 8.5f),
+                Text = name, Font = theme.mono(10f, true),
                 ForeColor = theme.textPri, AutoSize = true, UseMnemonic = false,
-                Location = new Point(Dpi.S(36), Dpi.S(8)), BackColor = Color.Transparent
+                Location = new Point(Dpi.S(42), Dpi.S(10)), BackColor = Color.Transparent
             };
             row.Controls.Add(nameLbl);
             var statusLbl = new Label
             {
-                Text = statusText, Font = theme.f(theme.monoFont, 7.5f),
+                Text = statusText, Font = theme.ui(9.5f),
                 ForeColor = statusColor, AutoSize = false, AutoEllipsis = true, UseMnemonic = false,
                 BackColor = Color.Transparent, TextAlign = ContentAlignment.MiddleRight
             };
             // Whatever is right of the name; long errors ellipsise instead of overlapping it.
             int statusLeft = Math.Max(nameLbl.Left + nameLbl.PreferredWidth + Dpi.S(12), width / 3);
-            statusLbl.SetBounds(statusLeft, Dpi.S(6), Math.Max(Dpi.S(40), width - statusLeft - Dpi.S(10)), Dpi.S(20));
+            statusLbl.SetBounds(statusLeft, Dpi.S(8), Math.Max(Dpi.S(40), width - statusLeft - Dpi.S(10)), Dpi.S(22));
             row.Controls.Add(statusLbl);
             _tip.SetToolTip(statusLbl, statusText);
             return row;

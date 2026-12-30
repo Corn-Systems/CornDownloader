@@ -3,7 +3,7 @@
 > A fast, open-source Windows app installer built in C# / WinForms by **Corn Systems**.
 > Drop it on a fresh Windows install, pick your apps, and hit install — winget handles the rest.
 
-**Version:** `1.4.3`
+**Version:** `1.5.0`
 **Platform:** Windows 10 (1809+) / 11, 64-bit
 **Runtime:** none required — ships as a self-contained single exe
 **License:** MIT
@@ -50,13 +50,13 @@ Right-click an installed tile → **Force Reinstall / Repair** re-queues it with
 The whole UI — layout, fonts, tiles, the summary dialog, the taskbar badge — re-scales when the window moves between monitors with different scaling (100% laptop ↔ 150% external, etc.), and opens at the right size on a secondary monitor. Window size is remembered in DPI-independent units.
 
 ### 🎯 Presets
-One-click selections — 🎮 Gaming PC, 💻 Dev Machine, 🎓 Student, 🔐 Security Lab — on the strip above the grid. **＋ SAVE** turns the current selection into your own preset button. Presets are plain `.corn` packs in `%AppData%\CornSystems\CornDownloader\presets`, so they work with Import and `--pack` too.
+One-click selections — ⭐ Recommended, 🎮 Gaming PC, 💻 Dev Machine, 🎓 Student, 🔐 Security Lab — on the strip above the grid. **＋ Save Preset** turns the current selection into your own preset button. Presets are plain `.corn` packs in `%AppData%\CornSystems\CornDownloader\presets`, so they work with Import and `--pack` too.
 
 ### 🧹 Uninstall
 Right-click an installed tile → **Uninstall...** (winget, silent, with a confirmation).
 
 ### 🔎 Show Filters
-**ALL · INSTALLED · UPDATES · NOT INSTALLED · SELECTED** chips with live counts, combined with the category sidebar and search.
+**All · Installed · Updates · Not Installed · Selected** buttons with live counts, combined with the category sidebar and search.
 
 ### 🌑 Dark Window Chrome
 Dark title bar (Windows 10 1809+, palette-coloured on Windows 11) and thin themed scrollbars throughout.
@@ -65,16 +65,19 @@ Dark title bar (Windows 10 1809+, palette-coloured on Windows 11) and thin theme
 **Ctrl+F** search · **Esc** clear search · **Ctrl+A** select everything in view · **Ctrl+Enter** install.
 
 ### 📌 Version Pinning
-Each winget tile has a **ver ▾** picker fed by `winget show --versions`. Pins are saved in exported packs.
+A selected winget tile has a **ver ▾** picker fed by `winget show --versions` (or right-click → **Choose Version...**). Pins are saved in exported packs.
 
 ### 📋 Export / Import Packs
 Save your selection as a `.corn` (JSON) pack and re-import it on the next machine — or feed it to headless mode (below).
 
 ### 📟 Live Log Panel + Persistent Logs
-A toggleable terminal-style panel streams winget/installer output. Everything is also written to `%AppData%\CornSystems\CornDownloader\logs\YYYY-MM-DD.log` (14-day retention). **📁 OPEN LOGS** in the panel jumps to the folder.
+A toggleable terminal-style panel streams winget/installer output. Everything is also written to `%AppData%\CornSystems\CornDownloader\logs\YYYY-MM-DD.log` (14-day retention). **📁 Open Logs** in the panel jumps to the folder.
 
-### ⬆ Update Check
-On launch the app checks [GitHub Releases](https://github.com/Corn-Systems/CornDownloader/releases) and shows an **⬆ vX.Y.Z available** link in the top bar when a newer build exists. Disable with `"CheckForUpdates": false` in `settings.json`.
+### ⚙ Settings and Privacy
+The first launch shows the [Corn Systems privacy policy](Corn_Systems_privacy_policy.pdf), which has to be accepted to use the app, and asks two questions: check online for updates, and use Discord Rich Presence. Both are off until you turn them on, and you can change them later in **⚙ Settings**, top right. Headless mode shows no windows, so it doesn't ask.
+
+- **Update check:** asks [GitHub Releases](https://github.com/Corn-Systems/CornDownloader/releases) at launch and shows an **⬆ vX.Y.Z available** badge in the top bar when a newer build exists. Nothing is downloaded. **Check Now** in Settings does it once.
+- **Discord Rich Presence:** shows Corn Downloader, its version and how long it's been open on your Discord profile. The app only talks to the Discord app on your PC, and never sends the apps you pick or PC details.
 
 ### 🔒 Single Instance
 A second launch focuses the running window instead of racing it for `settings.json` and winget.
@@ -168,8 +171,14 @@ exit $p.ExitCode
 ```
 CornDownloader/
 ├─ Program.cs          entry point, single-instance guard, CLI dispatch, crash handler
-├─ MainForm.cs         main window
-├─ AppTile.cs          catalog tile control + category divider (SectionHeader)
+├─ MainForm.cs         main window: state, scans, batches, packs
+├─ MainForm.*.cs       its parts: TopBar, Sidebar, Grid, BottomBar, Tooltip
+├─ AppTile.cs          catalog tile control
+├─ SectionHeader.cs    category heading above the tiles
+├─ WelcomeDialog.cs    start-up window: privacy policy, update check and Discord questions
+├─ SettingsTab.cs      ⚙ Settings page (on ListTab.cs, with OptionCard, ActionCard and CardRow)
+├─ PrivacyPolicy.cs    the policy text; PolicyBox.cs draws it, ReportDialog.cs shows it from Settings
+├─ DiscordPresence.cs  Discord Rich Presence over Discord's local pipe
 ├─ SummaryForm.cs      post-run summary dialog
 ├─ AppCatalog.cs       the app list (edit this to add apps)
 ├─ Presets.cs          built-in presets + loading/saving user presets (.corn)
@@ -181,7 +190,9 @@ CornDownloader/
 ├─ AppSettings.cs      settings model + load/save, .corn selection-pack format
 ├─ SessionLog.cs       persistent daily log
 ├─ Theme.cs            shared: Corn Systems palette + DPI-correct (pixel-sized, cached) fonts
-├─ UiHelpers.cs        flat buttons + dark log boxes
+├─ UiHelpers.cs        label, border and layout helpers
+├─ FlatButton.cs       flat button (also ToggleSwitch, DarkRichTextBox, GraphicsEx: small drawing controls)
+├─ Proc.cs             opens links, files and folders
 ├─ Dpi.cs              shared PerMonitorV2 helper (identical across Corn Systems repos)
 ├─ DpiLayout.cs        re-runs layout steps when the window changes monitor DPI
 ├─ DarkTitleBar.cs     shared: dark / palette-coloured title bar via DWM

@@ -51,6 +51,8 @@ namespace CornDownloader
                 foreach (var f in Directory.GetFiles(appPaths.logsDir, "*.log")
                              .Where(f => File.GetLastWriteTime(f) < cutoff))
                     File.Delete(f);
+                // The privacy policy says logs go after 14 days, and that includes this one outside the logs folder
+                if (File.Exists(appPaths.crashLog) && File.GetLastWriteTime(appPaths.crashLog) < cutoff) File.Delete(appPaths.crashLog);
             }
             catch { /* prune is opportunistic */ }
         }

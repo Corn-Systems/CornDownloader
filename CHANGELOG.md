@@ -2,6 +2,27 @@
 
 All notable changes to Corn Downloader from **1.3.0** onward. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.5.0] - 2026-12-30
+
+The Win11 Optimizer look, a Settings page, a privacy policy and Discord Rich Presence.
+
+### Added
+- **Start-up window.** The first launch shows the Corn Systems privacy policy, which has to be accepted to use the app, and asks two things: whether to check online for updates, and whether to use Discord Rich Presence. Both are off until you turn them on. Nothing is scanned or contacted before you accept.
+- **⚙ Settings**, top right: the two online options, a **Check Now** button for updates and the privacy policy.
+- **Discord Rich Presence** (optional). Shows Corn Downloader, its version and how long it's been open. It talks only to the Discord app on your PC and never sends the apps you pick or PC details.
+- **⭐ Recommended** is now a preset, and tiles have a **Choose Version...** right-click option.
+- The privacy policy as a PDF: `Corn_Systems_privacy_policy.pdf`.
+
+### Changed
+- **Same look as Win11 Optimizer:** bigger text and buttons, the same tiles, sidebar, preset strip, top bar and bottom bar, and the same hover tooltip, which shows the winget command. Tiles widen to fill the row at any window size.
+- **The update check now needs your permission.** It used to contact GitHub at every launch. If you're upgrading, it's off until you turn it on.
+- Export and Import moved to the bottom bar, and the show filters to the search row. **ver ▾** shows on tiles you've selected.
+- `MainForm.cs` is split into one file per part of the window, as in Win11 Optimizer.
+
+### Fixed
+- `crash.log` is now deleted after 14 days like the other logs. It used to be kept forever.
+- Moving the window to a monitor with different scaling froze it for a long time while every tile was laid out again.
+
 ## [1.4.3] - 2026-12-29
 
 The Corn Systems palette, dark scrollbars in the logs, and code that matches the other Corn Systems apps.
