@@ -77,7 +77,7 @@ A toggleable terminal-style panel streams winget/installer output. Everything is
 The first launch shows the [Corn Systems privacy policy](Corn_Systems_privacy_policy.pdf), which has to be accepted to use the app, and asks two questions: check online for updates, and use Discord Rich Presence. Both are off until you turn them on, and you can change them later in **⚙ Settings**, top right. Headless mode shows no windows, so it doesn't ask.
 
 - **Update check:** asks [GitHub Releases](https://github.com/Corn-Systems/CornDownloader/releases) at launch and shows an **⬆ vX.Y.Z available** badge in the top bar when a newer build exists. Nothing is downloaded. **Check Now** in Settings does it once.
-- **Discord Rich Presence:** shows Corn Downloader, its version and how long it's been open on your Discord profile. The app only talks to the Discord app on your PC, and never sends the apps you pick or PC details.
+- **Discord Rich Presence:** shows Corn Downloader, its version, how long it's been open and a button to the [Corn Systems website](https://cornsystems.dev) on your Discord profile. The app only talks to the Discord app on your PC, and never sends the apps you pick or PC details.
 
 ### 🔒 Single Instance
 A second launch focuses the running window instead of racing it for `settings.json` and winget.

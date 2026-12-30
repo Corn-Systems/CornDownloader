@@ -9,7 +9,7 @@ The Win11 Optimizer look, a Settings page, a privacy policy and Discord Rich Pre
 ### Added
 - **Start-up window.** The first launch shows the Corn Systems privacy policy, which has to be accepted to use the app, and asks two things: whether to check online for updates, and whether to use Discord Rich Presence. Both are off until you turn them on. Nothing is scanned or contacted before you accept.
 - **⚙ Settings**, top right: the two online options, a **Check Now** button for updates and the privacy policy.
-- **Discord Rich Presence** (optional). Shows Corn Downloader, its version and how long it's been open. It talks only to the Discord app on your PC and never sends the apps you pick or PC details.
+- **Discord Rich Presence** (optional). Shows Corn Downloader, its version, how long it's been open and a button to the Corn Systems website. It talks only to the Discord app on your PC and never sends the apps you pick or PC details.
 - **⭐ Recommended** is now a preset, and tiles have a **Choose Version...** right-click option.
 - The privacy policy as a PDF: `Corn_Systems_privacy_policy.pdf`.
 

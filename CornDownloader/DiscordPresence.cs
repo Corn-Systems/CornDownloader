@@ -14,7 +14,7 @@ namespace CornDownloader
 
     // ── DISCORD RICH PRESENCE ────────────────────────────────────────────────
     // Tells the Discord app on this PC that Corn Downloader is open, over Discord's local named pipe.
-    // Only runs while the setting is on. It sends the app's version and when it was opened, never
+    // Only runs while the setting is on. It sends the app's version, when it was opened and a link to the website, never
     // which apps are selected or installed, or anything about the PC. Closing the pipe clears the status.
     internal static class discordPresence
     {
@@ -22,6 +22,10 @@ namespace CornDownloader
         // secret, and the application's name is what Discord shows after "Playing". While this is
         // empty the setting is saved but nothing is sent. Don't reuse win11op's ID: it would show "Win11Op".
         public static readonly string clientId = "1587954875952795863";
+
+        // Discord shows this button to other people, never on your own profile. Plain address only: no
+        // tracking codes, because the privacy policy promises none.
+        private const string buttonLabel = "Corn Systems", buttonUrl = "https://cornsystems.dev";
 
         public static presenceState state { get; private set; } = presenceState.off;
         public static event Action stateChanged;   // raised on a background thread
@@ -132,7 +136,8 @@ namespace CornDownloader
                 args  = new
                 {
                     pid      = Environment.ProcessId,
-                    activity = new { details = "Setting up a PC", state = "v" + appInfo.version, timestamps = new { start = started.ToUnixTimeMilliseconds() } }
+                    activity = new { details = "Setting up a PC", state = "v" + appInfo.version, timestamps = new { start = started.ToUnixTimeMilliseconds() },
+                                     buttons = new[] { new { label = buttonLabel, url = buttonUrl } } }
                 }
             }, ct);
             setState(presenceState.connected, ct);

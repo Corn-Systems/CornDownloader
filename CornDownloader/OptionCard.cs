@@ -33,7 +33,7 @@ namespace CornDownloader
             "GitHub sees your IP address and this app's version.", on);
 
         public static optionCard discord(bool on) => new("Discord Rich Presence",
-            "Shows Corn Downloader, its version and how long it's been open on your Discord profile. " +
+            "Shows Corn Downloader, its version, how long it's been open and a link to our website on your Discord profile. " +
             "Never the apps you pick or PC details.", on);
 
         public void setNote(string text, Color col)
