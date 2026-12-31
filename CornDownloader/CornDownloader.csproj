@@ -33,8 +33,8 @@
     <PackageProjectUrl>https://github.com/Corn-Systems/CornDownloader</PackageProjectUrl>
 
     <!-- Publish defaults: `dotnet publish -c Release` produces a single self-contained
-         win-x64 exe in bin\Release\net10.0-windows\win-x64\publish\. The .iss picks it
-         up from there. Override on the command line if you ever want framework-dependent. -->
+         win-x64 exe. build-release.cmd adds `-o publish`, and the .iss picks it up from
+         publish\. Override on the command line if you ever want framework-dependent. -->
     <RuntimeIdentifier>win-x64</RuntimeIdentifier>
     <SelfContained>true</SelfContained>
     <PublishSingleFile>true</PublishSingleFile>

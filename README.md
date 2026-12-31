@@ -19,7 +19,7 @@
 
 ### Portable
 
-Grab `CornDownloader.exe` from the same release and run it from anywhere. No install, no .NET runtime needed.
+Grab `CornDownloader-Portable.exe` from the same release and run it from anywhere. No install, no .NET runtime needed.
 
 ---
 
@@ -154,17 +154,16 @@ exit $p.ExitCode
    dotnet build -c Release
    ```
    Output: `CornDownloader\bin\Release\net10.0-windows\win-x64\CornDownloader.exe`
-3. Publish the single-file exe (all single-file / self-contained settings live in the `.csproj`):
-   ```
-   cd CornDownloader
-   dotnet publish -c Release
-   ```
-   Output: `bin\Release\net10.0-windows\win-x64\publish\CornDownloader.exe`
-4. Build the installer with [Inno Setup 7](https://jrsoftware.org/isinfo.php) (6 also works):
-   ```
-   ISCC.exe CornDownloader.iss
-   ```
-   Output: `installer_output\CornDownloader-Setup-<version>.exe`
+3. For release files, install [Inno Setup 7](https://jrsoftware.org/isinfo.php) and run `build-release.cmd` in the repo root. It puts them in `CornDownloader\release\`:
+   - `CornDownloader-Portable.exe`
+   - `CornDownloader-Setup-<version>.exe`
+   - `SHA256SUMS.txt`
+
+To build only the portable exe, run this from the `CornDownloader` project folder. The single-file, self-contained and win-x64 settings are already in the `.csproj`:
+
+```
+dotnet publish CornDownloader.csproj -c Release -o publish
+```
 
 ### Project layout
 

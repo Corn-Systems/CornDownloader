@@ -1,52 +1,129 @@
 @echo off
-rem ── Corn Downloader release build ───────────────────────────────────────────
-rem  1. dotnet publish  -> self-contained single-file CornDownloader.exe
-rem  2. Inno Setup 7/6  -> CornDownloader-Setup-<version>.exe
-rem  3. Copies both into .\output\ as the two release assets + SHA256SUMS.txt
-rem  Everything is also written to output\build-release.log.
 setlocal EnableExtensions
-set "ROOT=%~dp0"
-if not exist "%ROOT%output" mkdir "%ROOT%output"
-set "LOG=%ROOT%output\build-release.log"
-echo Building Corn Downloader... (log: %LOG%)
-call :main > "%LOG%" 2>&1
-set "RC=%ERRORLEVEL%"
-type "%LOG%"
-if "%RC%"=="0" (echo. & echo === BUILD OK ===) else (echo. & echo === BUILD FAILED [%RC%] ===)
-timeout /t 30
-exit /b %RC%
+rem -------------------------------------------------------------------------
+rem build-release.cmd - builds the Corn Downloader release files into CornDownloader\release\:
+rem   release\CornDownloader-Portable.exe
+rem   release\CornDownloader-Setup-<version>.exe
+rem   release\SHA256SUMS.txt
+rem Needs the .NET 10 SDK and Inno Setup 7. Double-click it, or run it from any folder.
+rem
+rem Every Corn Systems C# app has this same script, based on win11op's. Only the names and folders
+rem (and the versioned installer name) differ, so copy any other change to every repo.
+rem
+rem Code signing (optional, see docs\SIGNING.md in the win11op repo). Set ONE of these before running:
+rem   SIGN_CERT_SHA1       thumbprint of a code-signing certificate in your certificate store
+rem                        (also works for a hardware token / cloud HSM that exposes one)
+rem   SIGN_PFX             path to a .pfx file, with SIGN_PFX_PASSWORD
+rem Optional: SIGN_TIMESTAMP (default http://timestamp.digicert.com)
+rem With neither set, everything is built unsigned, the same as before.
+rem -------------------------------------------------------------------------
 
-:main
-cd /d "%ROOT%CornDownloader" || exit /b 2
-for /f "usebackq delims=" %%v in (`powershell -NoProfile -Command "([xml](Get-Content 'CornDownloader.csproj')).Project.PropertyGroup.Version | Where-Object { $_ } | Select-Object -First 1"`) do set "VER=%%v"
-if not defined VER (echo Could not read ^<Version^> from CornDownloader.csproj & exit /b 3)
-echo === Corn Downloader %VER% — %DATE% %TIME% ===
-echo.
-echo === [1/3] dotnet publish ===
-dotnet --version
-dotnet publish -c Release -nologo || exit /b 10
-set "PUB=bin\Release\net10.0-windows\win-x64\publish\CornDownloader.exe"
-if not exist "%PUB%" (echo Publish output missing: %PUB% & exit /b 11)
+cd /d "%~dp0CornDownloader" || goto :fail
+
+if not defined SIGN_TIMESTAMP set "SIGN_TIMESTAMP=http://timestamp.digicert.com"
+set "SIGNING="
+if defined SIGN_CERT_SHA1 set "SIGNING=1"
+if defined SIGN_PFX set "SIGNING=1"
+
+if defined SIGNING call :findSigntool || goto :fail
 
 echo.
-echo === [2/3] Inno Setup ===
-set "ISCC="
-for %%s in (7 6) do (
-    if not defined ISCC if exist "%LocalAppData%\Programs\Inno Setup %%s\ISCC.exe" set "ISCC=%LocalAppData%\Programs\Inno Setup %%s\ISCC.exe"
-    if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup %%s\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup %%s\ISCC.exe"
-    if not defined ISCC if exist "%ProgramFiles%\Inno Setup %%s\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup %%s\ISCC.exe"
+echo [1/4] Publishing the portable single-file exe...
+if exist publish rmdir /s /q publish
+dotnet publish CornDownloader.csproj -c Release -o publish || goto :fail
+
+if defined SIGNING (
+    echo.
+    echo [2/4] Signing CornDownloader.exe...
+    call :sign "publish\CornDownloader.exe" || goto :fail
+) else (
+    echo.
+    echo [2/4] Skipping code signing - no certificate configured ^(see docs\SIGNING.md in the win11op repo^).
 )
-if not defined ISCC for /f "delims=" %%i in ('where iscc 2^>nul') do set "ISCC=%%i"
-if not defined ISCC (echo Inno Setup 7 or 6 [ISCC.exe] not found & exit /b 20)
-echo Using "%ISCC%"
-"%ISCC%" /Q CornDownloader.iss || exit /b 21
-set "SETUP=installer_output\CornDownloader-Setup-%VER%.exe"
-if not exist "%SETUP%" (echo Installer output missing: %SETUP% & exit /b 22)
+
+set "ISCC="
+if exist "%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe" set "ISCC=%LOCALAPPDATA%\Programs\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles(x86)%\Inno Setup 7\ISCC.exe"
+if not defined ISCC if exist "%ProgramFiles%\Inno Setup 7\ISCC.exe" set "ISCC=%ProgramFiles%\Inno Setup 7\ISCC.exe"
+if not defined ISCC (
+    echo.
+    echo Inno Setup 7 not found - get it from https://jrsoftware.org/isinfo.php
+    goto :fail
+)
 
 echo.
-echo === [3/3] Collect release assets ===
-copy /y "%PUB%"   "%ROOT%output\CornDownloader-%VER%-portable.exe" || exit /b 30
-copy /y "%SETUP%" "%ROOT%output\CornDownloader-Setup-%VER%.exe"   || exit /b 31
-powershell -NoProfile -Command "Get-FileHash -Algorithm SHA256 '%ROOT%output\CornDownloader-Setup-%VER%.exe','%ROOT%output\CornDownloader-%VER%-portable.exe' | ForEach-Object { '{0}  {1}' -f $_.Hash.ToLower(), (Split-Path $_.Path -Leaf) } | Set-Content -Encoding ascii '%ROOT%output\SHA256SUMS.txt'; Get-Content '%ROOT%output\SHA256SUMS.txt'"
-powershell -NoProfile -Command "Get-Item '%ROOT%output\CornDownloader-*%VER%*.exe' | ForEach-Object { '{0}  {1:N1} MB  v{2}' -f $_.Name, ($_.Length/1MB), $_.VersionInfo.ProductVersion }"
+echo [3/4] Compiling the installer...
+if exist installer_output rmdir /s /q installer_output
+if defined SIGNING (
+    rem Inno signs Setup.exe and the uninstaller it embeds; $q is Inno's quote, $f the file to sign
+    "%ISCC%" /Q /DSIGN "/Ssigntool=$q%SIGNTOOL%$q %ISS_SIGN_ARGS% $f" CornDownloader.iss || goto :fail
+) else (
+    "%ISCC%" /Q CornDownloader.iss || goto :fail
+)
+
+set "SETUP="
+for %%f in ("installer_output\CornDownloader-Setup-*.exe") do set "SETUP=%%~nxf"
+if not defined SETUP (
+    echo.
+    echo Inno Setup finished but no CornDownloader-Setup-*.exe was found in installer_output.
+    goto :fail
+)
+
+echo.
+echo [4/4] Collecting release files and checksums...
+if exist release rmdir /s /q release
+mkdir release || goto :fail
+copy /y "publish\CornDownloader.exe" "release\CornDownloader-Portable.exe" >nul || goto :fail
+copy /y "installer_output\%SETUP%" "release\%SETUP%" >nul || goto :fail
+powershell -NoProfile -ExecutionPolicy Bypass -Command ^
+  "Get-ChildItem release -Filter *.exe | Sort-Object Name | ForEach-Object { '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name } | Set-Content -Encoding ascii release\SHA256SUMS.txt" || goto :fail
+
+if defined SIGNING (
+    "%SIGNTOOL%" verify /pa /q "release\CornDownloader-Portable.exe" || goto :fail
+    "%SIGNTOOL%" verify /pa /q "release\%SETUP%" || goto :fail
+    echo Signatures verified.
+)
+
+echo.
+echo Done:
+echo   %CD%\release\CornDownloader-Portable.exe
+echo   %CD%\release\%SETUP%
+echo   %CD%\release\SHA256SUMS.txt
+start "" explorer.exe "%CD%\release"
+echo.
+pause
 exit /b 0
+
+rem ── helpers ────────────────────────────────────────────────────────────────
+
+:findSigntool
+rem signtool ships with the Windows SDK; take the newest x64 copy, or one already on PATH
+set "SIGNTOOL="
+for /f "delims=" %%i in ('where signtool.exe 2^>nul') do if not defined SIGNTOOL set "SIGNTOOL=%%i"
+if not defined SIGNTOOL for /f "delims=" %%i in ('dir /b /s /o:n "%ProgramFiles(x86)%\Windows Kits\10\bin\*signtool.exe" 2^>nul ^| findstr /i "\\x64\\"') do set "SIGNTOOL=%%i"
+if not defined SIGNTOOL (
+    echo.
+    echo A signing certificate is configured but signtool.exe wasn't found.
+    echo Install the Windows SDK ^(Signing Tools^) or add signtool.exe to PATH.
+    exit /b 1
+)
+rem The same arguments twice: once for cmd ("), once for Inno's /S ($q)
+if defined SIGN_CERT_SHA1 (
+    set "SIGN_ARGS=sign /fd sha256 /tr "%SIGN_TIMESTAMP%" /td sha256 /sha1 %SIGN_CERT_SHA1%"
+    set "ISS_SIGN_ARGS=sign /fd sha256 /tr $q%SIGN_TIMESTAMP%$q /td sha256 /sha1 %SIGN_CERT_SHA1%"
+) else (
+    set "SIGN_ARGS=sign /fd sha256 /tr "%SIGN_TIMESTAMP%" /td sha256 /f "%SIGN_PFX%" /p "%SIGN_PFX_PASSWORD%""
+    set "ISS_SIGN_ARGS=sign /fd sha256 /tr $q%SIGN_TIMESTAMP%$q /td sha256 /f $q%SIGN_PFX%$q /p $q%SIGN_PFX_PASSWORD%$q"
+)
+echo Signing with: %SIGNTOOL%
+exit /b 0
+
+:sign
+"%SIGNTOOL%" %SIGN_ARGS% %1 || exit /b 1
+exit /b 0
+
+:fail
+echo.
+echo Build failed - see the messages above.
+pause
+exit /b 1

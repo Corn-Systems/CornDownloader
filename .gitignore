@@ -45,6 +45,9 @@ desktop.ini
 # Inno Setup output
 installer_output/
 
+# build-release.cmd output
+release/
+
 # Partial downloads
 *.part
 *.part.meta

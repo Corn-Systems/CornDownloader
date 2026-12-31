@@ -3,11 +3,11 @@
 ;
 ; Lives in:  CornDownloader\CornDownloader\  (next to the .csproj)
 ;
-; USAGE:
+; build-release.cmd in the repo root does all of this. By hand:
 ;   1. Publish (from CornDownloader\CornDownloader\). All single-file /
 ;      self-contained settings live in the .csproj, so this is just:
-;        dotnet publish -c Release
-;      Output: bin\Release\net10.0-windows\win-x64\publish\CornDownloader.exe
+;        dotnet publish -c Release -o publish
+;      Output: publish\CornDownloader.exe
 ;   2. Compile:
 ;        ISCC.exe CornDownloader.iss
 ;   3. Output: installer_output\CornDownloader-Setup-<version>.exe
@@ -19,7 +19,7 @@
 #define MyAppPublisher "Corn Systems"
 #define MyAppURL       "https://github.com/Corn-Systems/CornDownloader"
 #define MyAppExeName   "CornDownloader.exe"
-#define PublishDir     "bin\Release\net10.0-windows\win-x64\publish"
+#define PublishDir     "publish"
 ; Three-part version (1.3.1, not 1.3.1.0) so the installer name, Apps & features and
 ; the app's own title bar all show the same string.
 #define VerMajor
@@ -61,6 +61,11 @@ SolidCompression=yes
 WizardStyle=modern
 UninstallDisplayName={#MyAppName}
 UninstallDisplayIcon={app}\{#MyAppExeName}
+; build-release.cmd passes /DSIGN and the signtool command when a certificate is configured
+#ifdef SIGN
+SignTool=signtool
+SignedUninstaller=yes
+#endif
 ; Prompt to close a running instance instead of failing mid-copy
 CloseApplications=yes
 RestartApplications=no
