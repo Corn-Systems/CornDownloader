@@ -1,2 +1,2 @@
-065bf37671a18c646fb479f013af4524ed7e9bb78ffd97c5040e76c7af576fd1  CornDownloader-Setup-1.4.3.exe
-ad41f24a0192f44e0458923f792ea2490b95e2642eab4b9b9d5de629b5e60102  CornDownloader-1.4.3-portable.exe
+1f4d439d473974ebbaed971967dee7d819bc0b912c5157dea20e08193ced4064  CornDownloader-Setup-1.5.0.exe
+d6de76c7e853533eff0aae831c46001529a994e8b852e1ca0b4a448de38f6b53  CornDownloader-1.5.0-portable.exe
