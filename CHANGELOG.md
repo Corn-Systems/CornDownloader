@@ -2,7 +2,7 @@
 
 All notable changes to Corn Downloader from **1.3.0** onward. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.5.1] - Unreleased
+## [1.5.1] - 2026-12-31
 
 ### Fixed
 - The summary after **Update All** talked about installs ("All apps installed!"). It now says what was updated.
