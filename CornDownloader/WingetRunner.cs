@@ -166,9 +166,10 @@ namespace CornDownloader
             try
             {
                 string root = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
+                // <name>_<version>_<x64 or arm64>__<publisher>. Newest first, compared as numbers: as text, 1.9 came before 1.22
                 if (Directory.Exists(root))
-                    packaged = Directory.GetDirectories(root, "Microsoft.DesktopAppInstaller_*_x64__8wekyb3d8bbwe")
-                        .OrderByDescending(d => d, StringComparer.OrdinalIgnoreCase)
+                    packaged = Directory.GetDirectories(root, "Microsoft.DesktopAppInstaller_*__8wekyb3d8bbwe")
+                        .OrderByDescending(d => Version.TryParse(Path.GetFileName(d).Split('_')[1], out var v) ? v : new Version())
                         .Select(d => Path.Combine(d, "winget.exe"))
                         .FirstOrDefault(File.Exists);
             }

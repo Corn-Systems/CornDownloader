@@ -2,6 +2,14 @@
 
 All notable changes to Corn Downloader from **1.3.0** onward. Format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.5.1] - Unreleased
+
+### Fixed
+- The summary after **Update All** talked about installs ("All apps installed!"). It now says what was updated.
+- "All apps installed!" was shown even when some apps were skipped. It now says how many were installed.
+- When several versions of winget were left on the PC and its usual shortcut was missing, an older one could be picked. winget is now also found this way on ARM PCs.
+- Rebuilding the preset buttons kept the old ones in memory.
+
 ## [1.5.0] - 2026-12-30
 
 The Win11 Optimizer look, a Settings page, a privacy policy and Discord Rich Presence.

@@ -158,6 +158,7 @@ namespace CornDownloader
         private void rebuildPresetRow()
         {
             _presetRow.SuspendLayout();
+            _presetTip.RemoveAll();
             uiHelpers.clearAndDispose(_presetRow);
             _presetRow.Controls.Add(new Label
             {

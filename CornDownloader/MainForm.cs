@@ -397,7 +397,7 @@ namespace CornDownloader
             });
             if (results == null) return;
 
-            using var summary = new summaryForm(results, allowRetry: false);
+            using var summary = new summaryForm(results, updating: true);
             summary.ShowDialog(this);
         }
 

@@ -13,14 +13,14 @@ namespace CornDownloader
         public List<installResult> failedResults { get; } = new();
         private readonly ToolTip _tip = new ToolTip();
         private readonly List<installResult> _results;
-        private readonly bool _allowRetry;
+        private readonly bool _updating;   // results of Update All, which has no Retry
 
-        public summaryForm(List<installResult> results, bool allowRetry = true)
+        public summaryForm(List<installResult> results, bool updating = false)
         {
-            _results    = results ?? new List<installResult>();
-            _allowRetry = allowRetry;
+            _results  = results ?? new List<installResult>();
+            _updating = updating;
 
-            Text            = "// INSTALL SUMMARY";
+            Text            = _updating ? "// UPDATE SUMMARY" : "// INSTALL SUMMARY";
             BackColor       = theme.bg;
             ForeColor       = theme.textPri;
             StartPosition   = FormStartPosition.CenterParent;
@@ -66,9 +66,9 @@ namespace CornDownloader
             var header = new Panel { BackColor = theme.dusk, Dock = DockStyle.Top, Height = Dpi.S(70) };
             header.Controls.Add(new Label
             {
-                Text      = fail > 0 ? $"⚠  {fail} installation{(fail == 1 ? "" : "s")} failed"
-                          : ok > 0   ? "✔  All apps installed!"
-                          :            "Nothing was installed",
+                Text      = fail > 0 ? $"⚠  {fail} {(_updating ? "update" : "installation")}{(fail == 1 ? "" : "s")} failed"
+                          : ok > 0   ? $"✔  {(skip > 0 ? ok.ToString() : "All")} app{(skip > 0 && ok == 1 ? "" : "s")} {(_updating ? "updated" : "installed")}!"
+                          :            $"Nothing was {(_updating ? "updated" : "installed")}",
                 Font      = theme.f(theme.monoFont, 11f, FontStyle.Bold),
                 ForeColor = fail > 0 ? theme.danger : ok > 0 ? theme.success : theme.textDim,
                 AutoSize  = true,
@@ -107,7 +107,7 @@ namespace CornDownloader
                 }
                 y += Dpi.S(8);
             }
-            section("Installed successfully", theme.success, results.Where(r => r.status == installStatus.success),
+            section(_updating ? "Updated successfully" : "Installed successfully", theme.success, results.Where(r => r.status == installStatus.success),
                     r => r.rebootRequired ? "✔ (restart)" : "✔", false);
             section("Failed", theme.danger, results.Where(r => r.status == installStatus.failed),
                     r => $"✘  {trimError(r.message)}", true);
@@ -137,7 +137,7 @@ namespace CornDownloader
             };
 
             flatButton retryBtn = null;
-            if (fail > 0 && _allowRetry)
+            if (fail > 0 && !_updating)
             {
                 retryBtn = makeButton($"↺  Retry {fail} Failed", theme.danger);
                 retryBtn.Click   += (s, e) => { DialogResult = DialogResult.Retry; Close(); };
@@ -163,7 +163,7 @@ namespace CornDownloader
         private string buildReport()
         {
             var sb = new System.Text.StringBuilder();
-            sb.AppendLine($"{appInfo.name} {appInfo.version} — install report {DateTime.Now:yyyy-MM-dd HH:mm}");
+            sb.AppendLine($"{appInfo.name} {appInfo.version} — {(_updating ? "update" : "install")} report {DateTime.Now:yyyy-MM-dd HH:mm}");
             foreach (var r in _results.OrderBy(r => r.status).ThenBy(r => r.app.name))
                 sb.AppendLine($"[{r.statusText}] {r.app.name}{(string.IsNullOrEmpty(r.app.wingetId) ? "" : $" ({r.app.wingetId})")}: {r.message}");
             return sb.ToString();
