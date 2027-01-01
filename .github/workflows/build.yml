@@ -1,0 +1,153 @@
+# Builds Corn Downloader on every push and pull request, and makes a draft GitHub release
+# (portable exe + installer + SHA256SUMS) when a version tag like v1.5.1 is pushed.
+#
+# Same workflow as win11op's. Only the names and folders (and the versioned installer name) differ.
+#
+# Code signing goes through SignPath (free for open-source projects via the SignPath Foundation).
+# It switches on by itself once these are set in the repo settings — see docs/SIGNING.md
+# in the win11op repo:
+#   Secret:    SIGNPATH_API_TOKEN
+#   Variables: SIGNPATH_ORGANIZATION_ID, SIGNPATH_PROJECT_SLUG, SIGNPATH_POLICY_SLUG
+# Without them the build still runs and the release files are unsigned.
+
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # only used to create the draft release on tag pushes
+
+jobs:
+  build:
+    runs-on: windows-latest
+    env:
+      SIGNPATH_API_TOKEN: ${{ secrets.SIGNPATH_API_TOKEN }}
+      # Pull requests from forks never see secrets, so they always build unsigned
+      SIGN: ${{ secrets.SIGNPATH_API_TOKEN != '' && github.event_name != 'pull_request' }}
+
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: '10.0.x'
+
+      - name: Publish the portable exe
+        working-directory: CornDownloader
+        run: dotnet publish CornDownloader.csproj -c Release -o publish
+
+      # ── Sign the app exe first, so the copy inside the installer is signed too ──
+      - name: Upload unsigned exe
+        id: unsigned-exe
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-exe
+          path: CornDownloader/publish/CornDownloader.exe
+
+      - name: Sign exe (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-exe.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-exe
+
+      - name: Use the signed exe
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: Copy-Item signed-exe\CornDownloader.exe CornDownloader\publish\CornDownloader.exe -Force
+
+      # ── Installer ──
+      # The runner image ships Inno Setup 6 and Chocolatey has no version 7, so it comes from Inno
+      # Setup's own GitHub releases. To update: change the version, tag and SHA256 together.
+      - name: Install Inno Setup 7
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\innosetup-7.1.1-x64.exe"
+          $dir   = "$env:ProgramFiles\Inno Setup 7"
+          Invoke-WebRequest "https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe" -OutFile $setup
+          $hash = (Get-FileHash $setup -Algorithm SHA256).Hash
+          if ($hash -ne '8a5a6711c3766a6e5fb74f280ba0e3551e719ce94538d901fdbd1f8f9920b3f0') { throw "Inno Setup download has the wrong hash: $hash" }
+          Start-Process $setup -Wait -ArgumentList "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /ALLUSERS /DIR=`"$dir`""
+          $iscc = "$dir\ISCC.exe"
+          if (-not (Test-Path $iscc)) { throw "Inno Setup 7 (ISCC.exe) was not found after installing it" }
+          "ISCC=$iscc" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "Using $iscc"
+
+      - name: Compile the installer
+        shell: pwsh
+        run: '& $env:ISCC /Q CornDownloader\CornDownloader.iss'
+
+      - name: Upload unsigned installer
+        id: unsigned-setup
+        if: env.SIGN == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: unsigned-setup
+          path: CornDownloader/installer_output/CornDownloader-Setup-*.exe
+
+      - name: Sign installer (SignPath)
+        if: env.SIGN == 'true'
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned-setup.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed-setup
+
+      - name: Use the signed installer
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: Copy-Item signed-setup\CornDownloader-Setup-*.exe CornDownloader\installer_output\ -Force
+
+      # ── Release files ──
+      - name: Collect release files and checksums
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory release -Force | Out-Null
+          Copy-Item CornDownloader\publish\CornDownloader.exe release\CornDownloader-Portable.exe
+          Copy-Item CornDownloader\installer_output\CornDownloader-Setup-*.exe release\
+          Get-ChildItem release -Filter *.exe | Sort-Object Name | ForEach-Object {
+            '{0}  {1}' -f (Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower(), $_.Name
+          } | Set-Content -Encoding ascii release\SHA256SUMS.txt
+          Get-Content release\SHA256SUMS.txt
+
+      - name: Check signatures
+        if: env.SIGN == 'true'
+        shell: pwsh
+        run: |
+          foreach ($f in Get-ChildItem release -Filter *.exe) {
+            $sig = Get-AuthenticodeSignature $f.FullName
+            if ($sig.Status -ne 'Valid') { throw "$($f.Name) is not validly signed: $($sig.Status)" }
+            "$($f.Name): $($sig.SignerCertificate.Subject)"
+          }
+
+      - name: Upload release files
+        uses: actions/upload-artifact@v7
+        with:
+          name: CornDownloader-release
+          path: release/
+
+      - name: Draft GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          draft: true
+          name: Corn Downloader ${{ github.ref_name }}
+          files: |
+            release/CornDownloader-Portable.exe
+            release/CornDownloader-Setup-*.exe
+            release/SHA256SUMS.txt
